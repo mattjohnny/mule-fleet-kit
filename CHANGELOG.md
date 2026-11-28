@@ -9,46 +9,83 @@ figure to record one. Period Report adopts it first, under its Pass 4
 finding SEC-06.
 
 **Adopt when needed** (Matt, 2026-11-28). v0.6.0 is the current release, but
-the `roster.md` floor stays at v0.5.0, so this tag does not start the
-one-week upgrade clock of standard #18 for every app. An app pins v0.6.0
-when it adopts the audit shape: Period Report now, then Daily Close, Labour
-Live and the Quarterly.
+the `roster.md` floor stays at v0.5.0. Standard #18's one-week clock runs
+from the floor moving, not from a tag. An app pins v0.6.0 when it adopts the
+audit shape: Period Report now, then Daily Close, Labour Live and the
+Quarterly.
 
 - `createAuditEvent(input)`: a pure constructor for who, when, action,
   subject, before, after and the correlation ID, plus an optional reason and
   detail.
-  - It reads its input once, as a snapshot of own data properties. It refuses
-    accessors, inherited keys and `__proto__`, then checks the snapshot and
-    returns it deep-frozen.
+  - It reads its input once, as a snapshot of own, enumerable data
+    properties. Figures and detail are copied into null-prototype objects
+    written with `defineProperty`, so a polluted `Object.prototype` can
+    neither supply nor swallow a value.
+  - It refuses accessors, hidden and symbol keys, `__proto__`, named
+    properties on lists, and class instances.
+  - An explicit `undefined` for `reason`, `detail` or `subject.location`
+    means the part is absent.
   - It reads no clock. It has no storage, chain, ordering, transaction or
     backfill.
 - **Always real figures.** `before` and `after` are `auditValue(figure)` or
   `AUDIT_NONE`, and `none` may be on one side only (a create or a removal).
   No hash or row reference stands in for a figure. Row pointers go in
   `detail` as context.
-- **Whole cents.** A figure is one of three things:
-  - a safe integer;
-  - an exact decimal string, for a whole number beyond 2^53;
+- **Whole units, one stored form each.** A figure is one of three things:
+  - a safe integer (cents, hundredths, counts or minutes);
+  - an exact decimal string (`-?[1-9][0-9]*`), accepted only when the
+    number is outside the safe-integer range;
   - `null` for a missing figure, never 0.
-  A value may also be a plain object of named figures (`{ cents, count }`).
-  Fractions, unsafe integers and -0 are refused.
+
+  No digit cap applies: the 64 KiB event budget bounds the size. A value may
+  also be a plain object of named figures (`{ cents, count }`). Fractions
+  and -0 are refused, and so are `"5"` and `"0"`, which have a number form.
 - `auditHash(payload)`: a SHA-256 digest of a large non-money payload's
   canonical JSON, for `detail`. It proves integrity, not confidentiality.
+  `AuditDigest` is a type alias, so a digest fits inside `detail` without a
+  cast.
 - `canonicalAuditJson(event)`: the one serialization for storage, export
   and hashing, with keys sorted and no whitespace.
 - `readAuditEvent(raw)`: the same checks on an event read back from storage
-  or an export file. Every part must be present. It refuses another shape
-  version, an extra part, and a time outside canonical four-digit-year form.
+  or an export file. Every part must be present, with no `undefined`. It
+  refuses another shape version, an extra part, and a time outside canonical
+  four-digit-year form (1970 to 9999).
 - `auditCorrelationId(res)`: the request ID `installRequestTelemetry`
   assigned. It refuses when there is none rather than inventing one.
+- **Text rules.**
+  - **IDs** refuse controls, format characters, lone surrogates,
+    line/paragraph separators, `Default_Ignorable_Code_Point` (U+034F,
+    U+3164, U+FE0F and others), noncharacters (U+FFFE, U+FFFF) and U+2800.
+    They also refuse leading or trailing whitespace.
+  - **Reasons** allow tab, LF and CRLF. They refuse a lone CR, other
+    controls, bidi marks and controls, and every other format character.
+  - **Locations** are Portal keys (`^[a-z0-9][a-z0-9-]*$`), at most 100
+    characters.
+- **Detail guard: a backstop, not a personal-data filter.** It matches whole
+  name segments, using a single-pass splitter that stays linear on long keys.
+  It refuses singular and plural secret names: `token`/`tokens`, `apiKey`/
+  `apiKeys`, `session`/`sessions`, `jwt`/`jwts`, `password`/`passwords`,
+  `secret`/`secrets`, `cookie`/`cookies` and similar. `tipToken` and
+  `tipTokens` are tip counts and are allowed. The matcher keeps no
+  intermediate list, so a polluted `Array.prototype` setter cannot hide a
+  segment from it.
+- **Size.** The early size budget counts real canonical bytes and checks a
+  list's or object's minimum size before reading any entry. The exact 64 KiB
+  check runs on the finished event.
 - **Telemetry behaviour change ("Keep valid").** `installRequestTelemetry`
-  and caller attribution now keep an inbound `X-Request-ID` only when it is 1
-  to 200 visible ASCII characters (`isWellFormedRequestId`). Otherwise they
-  mint a UUID, so the log line, the response header and any audit event
-  always carry the same ID. Until 0.6.0 a malformed header was kept, cut to
-  200 characters.
-- 63 new tests, six of them over real Express requests. There are 47 new
-  breakages in the mutation gate, 108 in all.
+  and caller attribution now keep a request ID only when it is 1 to 200
+  visible ASCII characters (`isWellFormedRequestId`). An ID a server already
+  set on `res.locals.requestId` wins over the inbound header, under the same
+  rule; otherwise a UUID is minted. The log line, the response header and any
+  audit event always carry the same ID. Until 0.6.0 a malformed header was
+  kept, cut to 200 characters.
+
+  A well-formed inbound ID is still chosen by the caller, and an audit event
+  keeps it permanently. An app that writes money should set a server-issued ID
+  first, as Period Report's `installTrustedRequestId` does (SEC-04).
+- 85 new tests, 11 of them over real Express requests and one
+  compiling the published types as a TypeScript consumer. There are
+  74 new breakages in the mutation gate, 135 in all.
 
 The [`v0.6.0` tag](https://github.com/mattjohnny/mule-fleet-kit/tree/v0.6.0)
 points to the reviewed merge commit containing version 0.6.0 and its

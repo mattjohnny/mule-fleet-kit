@@ -16,6 +16,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { describe, it } from "node:test";
+import { performance } from "node:perf_hooks";
 
 import {
   AUDIT_EVENT_SHAPE,
@@ -69,11 +70,13 @@ function accepts(build) {
 
 const sha256 = (text) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
 const stored = (event) => JSON.parse(canonicalAuditJson(event));
+/** Event copies are null-prototype objects; compare their content. */
+const json = (value) => JSON.parse(JSON.stringify(value));
 
 describe("createAuditEvent builds the shared shape", () => {
   it("carries who, when, action, subject, before, after and the correlation ID", () => {
     const event = createAuditEvent(input({ reason: "Agreed with the GM", detail: { line: "gm" } }));
-    assert.deepEqual(event, {
+    assert.deepEqual(json(event), {
       shape: "mule.audit-event/1",
       occurredAt: "2026-11-28T14:05:09.123Z",
       actor: { kind: "person", id: "person-42" },
@@ -92,8 +95,19 @@ describe("createAuditEvent builds the shared shape", () => {
     const event = createAuditEvent(input({ subject: { kind: "report", id: "p1" } }));
     assert.equal(event.subject.location, null);
     assert.equal(event.reason, null);
-    assert.deepEqual(event.detail, {});
+    assert.deepEqual(json(event.detail), {});
     assert.ok(!canonicalAuditJson(event).includes("undefined"));
+  });
+
+  it("reads an explicit undefined optional field as absent, in the constructor only", () => {
+    const event = accepts(() => createAuditEvent(input({ reason: undefined, detail: undefined,
+      subject: { kind: "report", id: "p1", location: undefined } })));
+    assert.equal(event.reason, null);
+    assert.equal(event.subject.location, null);
+    assert.deepEqual(json(event.detail), {});
+    const raw = stored(createAuditEvent(input()));
+    refuses(() => readAuditEvent({ ...raw, reason: undefined }), /reason/);
+    refuses(() => readAuditEvent({ ...raw, subject: { ...raw.subject, location: undefined } }), /location|subject/);
   });
 
   it("takes the time it is given and never reads the clock", () => {
@@ -146,7 +160,8 @@ describe("before and after are always real figures (Matt: traceability, always r
 
 describe("figures are whole cents (Matt: whole cents)", () => {
   it("accepts a safe integer, an exact decimal string and null", () => {
-    for (const figure of [0, -1, 130_000, Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER, "9007199254740993", "-12345678901234567890", "0", null]) {
+    for (const figure of [0, -1, 130_000, Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER, "9007199254740992", "-9007199254740992",
+      "-12345678901234567890", "1" + "0".repeat(1000), null]) {
       assert.deepEqual(accepts(() => createAuditEvent(input({ after: auditValue(figure) }))).after.value, figure);
     }
   });
@@ -159,19 +174,21 @@ describe("figures are whole cents (Matt: whole cents)", () => {
   });
 
   it("refuses a decimal string that is not an exact whole number", () => {
-    for (const figure of ["1.5", "", "-", "-0", "007", "1e9", " 12", "12 ", "+12", "١٢"]) {
+    for (const figure of ["1.5", "", "-", "-0", "007", "1e9", " 12", "12 ", "+12", "١٢", "0", "5", "-5",
+      "9007199254740991", "-9007199254740991", "09007199254740993", "-09007199254740993"]) {
       refuses(() => createAuditEvent(input({ after: { kind: "value", value: figure } })), /after/);
     }
   });
 
   it("accepts named figures, each whole cents, a decimal string or null", () => {
     const value = { cents: 1250, count: null, hundredths: 4025, big: "90071992547409930" };
-    assert.deepEqual(accepts(() => createAuditEvent(input({ before: auditValue(value) }))).before.value, value);
+    refuses(() => createAuditEvent(input({ before: { kind: "value", value: { cents: "1250" } } })), /before/);
+    assert.deepEqual(json(accepts(() => createAuditEvent(input({ before: auditValue(value) }))).before.value), value);
   });
 
   it("refuses named figures holding anything but figures", () => {
     for (const value of [{ cents: 0.5 }, { cents: "1.5" }, { nested: { cents: 1 } }, { list: [1] }, { flag: true },
-      { label: "x" }, {}, { "Bad Name": 1 }, [1, 2], true, "label", { cents: -0 }]) {
+      { label: "x" }, {}, { "Bad Name": 1 }, { Cents: 1 }, { _cents: 1 }, [1, 2], true, "label", { cents: -0 }]) {
       refuses(() => createAuditEvent(input({ before: { kind: "value", value } })), /before/);
     }
   });
@@ -356,7 +373,8 @@ describe("the reason is text a person wrote", () => {
   });
 
   it("refuses other control characters, with its own message", () => {
-    for (const reason of ["a\u0000", "a\u0008", "a\u000b", "a\u000c", "a\u000e", "a\u001f", "a\u007f", "a\u0085", "a\u009f"]) {
+    for (const reason of ["a\u0000", "a\u0008", "a\u000b", "a\u000c", "a\u000e", "a\u001f", "a\u007f", "a\u0085", "a\u009f",
+      "a\rb", "a\r", "\r\n\rb"]) {
       refuses(() => createAuditEvent(input({ reason })), /reason.*control/);
     }
   });
@@ -378,7 +396,9 @@ describe("detail is context, with a backstop against secrets", () => {
   it("refuses detail keys named like a secret, nested too", () => {
     const keys = ["token", "accessToken", "session_token", "password", "apiKey", "api_key", "APIKey", "cookie",
       "authorization", "session", "sessionId", "session_id", "jwt", "bearer", "authHeader", "auth_header",
-      "raw_json", "rawJson", "secret", "credential", "normalized_json", "object_key"];
+      "raw_json", "rawJson", "secret", "credential", "normalized_json", "object_key",
+      "accessTokens", "refreshTokens", "apiKeys", "privateKeys", "clientSecrets", "passwords", "secrets",
+      "cookies", "sessions", "jwts", "tokens", "session_ids", "auth_headers"];
     for (const key of keys) {
       refuses(() => createAuditEvent(input({ detail: { [key]: "x" } })), /detail/);
       refuses(() => createAuditEvent(input({ detail: { nested: [{ [key]: "x" }] } })), /detail/);
@@ -386,7 +406,7 @@ describe("detail is context, with a backstop against secrets", () => {
   });
 
   it("does not refuse harmless keys that merely contain a secret word", () => {
-    for (const key of ["tipTokens", "tip_tokens", "sessions", "overrideRowId", "versionId", "passwordless_note"]) {
+    for (const key of ["tipTokens", "tip_tokens", "tipToken", "TipTokens", "overrideRowId", "versionId", "passwordless_note", "keyCount"]) {
       accepts(() => createAuditEvent(input({ detail: { [key]: 1 } })));
     }
   });
@@ -404,7 +424,7 @@ describe("detail is context, with a backstop against secrets", () => {
 
   it("carries a row pointer as context next to the real figures", () => {
     const event = createAuditEvent(input({ detail: { overrideRowId: 41, replaces: null } }));
-    assert.deepEqual(event.detail, { overrideRowId: 41, replaces: null });
+    assert.deepEqual(json(event.detail), { overrideRowId: 41, replaces: null });
     assert.equal(event.after.value, 130000);
   });
 });
@@ -421,8 +441,8 @@ describe("auditHash digests a large non-money payload for detail", () => {
   });
 
   it("keeps the same digest through construction, export and readback", () => {
-    const expected = sha256('{"lines":[{"cents":5,"line":"gm"}],"source":"7shifts"}');
-    const event = createAuditEvent(input({ detail: { payload: auditHash({ source: "7shifts", lines: [{ line: "gm", cents: 5 }] }) } }));
+    const expected = sha256('{"rows":[{"item":"tacos","note":"swap"}],"source":"toast"}');
+    const event = createAuditEvent(input({ detail: { payload: auditHash({ source: "toast", rows: [{ note: "swap", item: "tacos" }] }) } }));
     assert.equal(event.detail.payload.digest, expected);
     assert.equal(readAuditEvent(stored(event)).detail.payload.digest, expected);
   });
@@ -462,7 +482,8 @@ describe("readAuditEvent checks a stored or exported event on the way back in", 
 
   it("refuses a time that is not the canonical ISO form the constructor writes", () => {
     const raw = stored(createAuditEvent(input()));
-    for (const occurredAt of ["2026-11-28", "2026-11-28T14:05:09Z", "2026-02-30T00:00:00.000Z", "+010000-01-01T00:00:00.000Z", 1795000000000]) {
+    for (const occurredAt of ["2026-11-28", "2026-11-28T14:05:09Z", "2026-02-30T00:00:00.000Z", "+010000-01-01T00:00:00.000Z",
+      "1969-12-31T23:59:59.999Z", 1795000000000]) {
       refuses(() => readAuditEvent({ ...raw, occurredAt }), /time/);
     }
   });
@@ -566,6 +587,225 @@ describe("request IDs over a real request (Matt: keep valid)", () => {
   for (const sent of ["a b", "café", "batch 17", "x".repeat(201)]) {
     it(`mints its own ID instead of keeping ${JSON.stringify(sent.slice(0, 12))}`, async () => {
       const { header, recorded, logged } = await changeOverRealRequest(sent);
+      assert.match(header ?? "", UUID);
+      assert.equal(recorded.correlationId, header);
+      assert.equal(logged[0]?.request_id, header);
+    });
+  }
+});
+
+// --- round 3 (mule-fleet-kit#12 review of 4ce5978) ----------------------------
+
+describe("copies cannot be fed or emptied through Object.prototype", () => {
+  it("never reads a figure from a polluted Object.prototype.value", () => {
+    const keys = ["value", "get"];
+    const figure = {};
+    Object.defineProperty(figure, "cents", { enumerable: true, get: () => 5 });
+    const detail = {};
+    Object.defineProperty(detail, "n", { enumerable: true, get: () => 1 });
+    const plain = input({ after: auditValue({ cents: 7 }), detail: { n: 1 } });
+    try {
+      Object.defineProperty(Object.prototype, "value", { value: 999, configurable: true, writable: true });
+      refuses(() => createAuditEvent(input({ after: { kind: "value", value: figure } })), /after/);
+      refuses(() => createAuditEvent(input({ detail })), /detail/);
+      Object.defineProperty(Object.prototype, "get", { value: () => 1, configurable: true, writable: true });
+      const event = accepts(() => createAuditEvent(plain));
+      assert.equal(Object.getOwnPropertyDescriptor(event.after.value, "cents")?.value, 7);
+    } finally {
+      for (const key of keys) delete Object.prototype[key];
+    }
+  });
+
+  it("writes every key, and still guards detail, when a prototype has a setter", () => {
+    let hits = 0;
+    try {
+      Object.defineProperty(Object.prototype, "cents", {
+        configurable: true,
+        set() { hits += 1; },
+        get() { return undefined; },
+      });
+      Object.defineProperty(Object.prototype, "note", {
+        configurable: true,
+        set() { hits += 1; },
+        get() { return undefined; },
+      });
+      Object.defineProperty(Array.prototype, "0", {
+        configurable: true,
+        set() { hits += 1; },
+        get() { return undefined; },
+      });
+      const event = createAuditEvent(input({ after: auditValue({ cents: 5 }), detail: { note: "x", list: [6] } }));
+      assert.equal(Object.getOwnPropertyDescriptor(event.detail.list, "0")?.value, 6);
+      assert.equal(Object.getOwnPropertyDescriptor(event.after.value, "cents")?.value, 5);
+      assert.equal(Object.getOwnPropertyDescriptor(event.detail, "note")?.value, "x");
+      assert.match(canonicalAuditJson(event), /"cents":5/);
+      refuses(() => createAuditEvent(input({ detail: { accessToken: "x" } })), /detail/);
+      assert.equal(hits, 0, "a prototype setter must never see a figure");
+    } finally {
+      delete Object.prototype.cents;
+      delete Object.prototype.note;
+      delete Array.prototype["0"];
+    }
+  });
+
+  it("hands back null-prototype copies for figures and detail", () => {
+    const event = createAuditEvent(input({ after: auditValue({ cents: 5 }), detail: { a: { b: 1 } } }));
+    assert.equal(Object.getPrototypeOf(event.after.value), null);
+    assert.equal(Object.getPrototypeOf(event.detail), null);
+    assert.equal(Object.getPrototypeOf(event.detail.a), null);
+  });
+});
+
+describe("the snapshot refuses what it would otherwise drop", () => {
+  it("refuses an array carrying named properties, own __proto__ included", () => {
+    const named = [1, 2];
+    named.extra = "x";
+    refuses(() => createAuditEvent(input({ detail: { list: named } })), /detail/);
+    const proto = [1];
+    Object.defineProperty(proto, "__proto__", { value: { x: 1 }, enumerable: true, configurable: true, writable: true });
+    refuses(() => createAuditEvent(input({ detail: { list: proto } })), /detail/);
+  });
+
+  it("refuses non-enumerable and symbol keys in detail", () => {
+    const hidden = { shown: 1 };
+    Object.defineProperty(hidden, "hidden", { value: 2, enumerable: false });
+    refuses(() => createAuditEvent(input({ detail: hidden })), /detail/);
+    refuses(() => createAuditEvent(input({ detail: { [Symbol("s")]: 1 } })), /detail/);
+  });
+
+  it("refuses a class instance as the input itself", () => {
+    class Input {
+      constructor() { Object.assign(this, input()); }
+    }
+    refuses(() => createAuditEvent(new Input()), /createAuditEvent/);
+    refuses(() => readAuditEvent(Object.assign(Object.create({}), stored(createAuditEvent(input())))), /readAuditEvent/);
+  });
+});
+
+describe("size is checked before the copy is built", () => {
+  it("refuses a 40,000-entry list before reading a single entry", () => {
+    const list = Array.from({ length: 40_000 }, () => 1);
+    Object.defineProperty(list, 0, { enumerable: true, get: () => { throw new Error("entry was read"); } });
+    refuses(() => createAuditEvent(input({ detail: { list } })), /64 KiB/);
+  });
+
+  it("refuses an object with 20,000 keys before reading a single value", () => {
+    const wide = {};
+    for (let index = 0; index < 20_000; index += 1) wide[`k${index}`] = 1;
+    Object.defineProperty(wide, "k0", { enumerable: true, get: () => { throw new Error("value was read"); } });
+    refuses(() => createAuditEvent(input({ detail: { wide } })), /64 KiB/);
+  });
+
+  it("counts each number's real digits, so a long list stops before its last entry", () => {
+    const list = Array.from({ length: 30_000 }, () => 12_345);
+    Object.defineProperty(list, 29_999, { enumerable: true, get: () => { throw new Error("last entry was read"); } });
+    refuses(() => createAuditEvent(input({ detail: { list } })), /64 KiB/);
+  });
+
+  it("counts real bytes, so a list that fits is accepted and one byte over is not", () => {
+    const base = canonicalAuditJson(createAuditEvent(input({ detail: { list: [] } }))).length;
+    const room = 64 * 1024 - base;
+    const fits = Array.from({ length: Math.floor((room + 1) / 2) }, () => 1);
+    accepts(() => createAuditEvent(input({ detail: { list: fits } })));
+    refuses(() => createAuditEvent(input({ detail: { list: [...fits, 1] } })), /64 KiB/);
+  });
+});
+
+describe("the detail-key matcher is linear", () => {
+  it("checks a pathological 60,000-character key quickly", () => {
+    const key = "A".repeat(60_000);
+    const started = performance.now();
+    accepts(() => createAuditEvent(input({ detail: { [key]: 1 } })));
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < 250, `took ${elapsed.toFixed(0)} ms`);
+  });
+
+  it("still splits camel case, acronyms, digits and separators", () => {
+    for (const key of ["APIKey", "myAPIKey", "OAuthToken", "x2Token", "sessionID", "client-secret", "auth.header",
+      "HTTPCookie", "JWTToken", "SSNSecret"]) {
+      refuses(() => createAuditEvent(input({ detail: { [key]: 1 } })), /detail/);
+    }
+  });
+});
+
+describe("text rules for reasons and IDs (round 3)", () => {
+  it("refuses every format character in a reason", () => {
+    for (const reason of ["a‎b", "a‏b", "a؜b", "a​b", "﻿a", "a­b", "a⁠b", "a⁤b",
+      "a\u{e0001}b", "a\u{e0041}b", "a b", "a b"]) {
+      refuses(() => createAuditEvent(input({ reason })), /reason/);
+    }
+    assert.equal(createAuditEvent(input({ reason: "Café — 50% off, 2×" })).reason, "Café — 50% off, 2×");
+  });
+
+  it("refuses default-ignorable, blank-looking, surrogate and non-characters in IDs", () => {
+    for (const id of ["a͏b", "aㅤb", "a⠀b", "a️b", "aᅟb", "aﾠb", "a\ud800b", "a\udc00b",
+      "a￾b", "a￿b", "ㅤ", "⠀"]) {
+      refuses(() => createAuditEvent(input({ actor: { kind: "person", id } })), /actor/);
+      refuses(() => createAuditEvent(input({ subject: { kind: "report", id } })), /subject/);
+    }
+    accepts(() => createAuditEvent(input({ actor: { kind: "person", id: "Zoë Ng 😀" } })));
+  });
+});
+
+describe("request IDs a server already set (round 3)", () => {
+  async function withPreset(preset, sent) {
+    const { default: express } = await import("express");
+    const { once } = await import("node:events");
+    const http = await import("node:http");
+    const { installRequestTelemetry } = await import("../dist/index.js");
+    const app = express();
+    app.use((_req, res, next) => {
+      res.locals.requestId = preset;
+      next();
+    });
+    installRequestTelemetry(app);
+    let recorded;
+    app.post("/change", (_req, res) => {
+      recorded = createAuditEvent(input({ correlationId: auditCorrelationId(res) }));
+      res.json({ ok: true });
+    });
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const lines = [];
+    const realLog = console.log;
+    const realError = console.error;
+    console.log = (line) => lines.push(String(line));
+    console.error = (line) => lines.push(String(line));
+    let header;
+    try {
+      header = await new Promise((resolve, reject) => {
+        const request = http.request(
+          { host: "127.0.0.1", port: server.address().port, path: "/change", method: "POST", agent: false },
+          (response) => {
+            response.resume();
+            response.on("end", () => resolve(response.headers["x-request-id"]));
+          },
+        );
+        request.on("error", reject);
+        if (sent !== undefined) request.setHeader("x-request-id", sent);
+        request.end();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    } finally {
+      console.log = realLog;
+      console.error = realError;
+      server.close();
+    }
+    const logged = lines.filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
+      .filter((line) => line.event === "http_request" && line.path === "/change");
+    return { header, recorded, logged };
+  }
+
+  it("keeps a well-formed server-issued ID over the caller's", async () => {
+    const { header, recorded, logged } = await withPreset("srv-6c1f0e2a", "caller-chosen");
+    assert.equal(header, "srv-6c1f0e2a");
+    assert.equal(recorded.correlationId, header);
+    assert.equal(logged[0]?.request_id, header);
+  });
+
+  for (const preset of ["bad id", "x".repeat(201), "", 42]) {
+    it(`mints its own ID when the pre-set ID is ${JSON.stringify(preset).slice(0, 14)}`, async () => {
+      const { header, recorded, logged } = await withPreset(preset, "caller-chosen");
       assert.match(header ?? "", UUID);
       assert.equal(recorded.correlationId, header);
       assert.equal(logged[0]?.request_id, header);

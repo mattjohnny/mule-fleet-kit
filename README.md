@@ -13,10 +13,11 @@ npm install github:mattjohnny/mule-fleet-kit#v0.6.0
 ```
 
 **v0.6.0**, released 2026-11-28, adds the [audit-event shape](#audit-events)
-and keeps only well-formed inbound request IDs. **Adopt when needed:** the
-`roster.md` floor stays at v0.5.0. An app moves to v0.6.0 when it adopts the
-audit shape, with no fleet-wide one-week clock. **v0.5.0**, released
-2026-11-07, added the [business calendar](#business-calendar). See the
+and keeps only well-formed request IDs. **Adopt when needed:** the
+`roster.md` floor stays at v0.5.0, and the fleet's one-week upgrade clock
+(standard #18) runs from the floor moving, not from a tag. An app moves to
+v0.6.0 when it adopts the audit shape. **v0.5.0**, released 2026-11-07, added
+the [business calendar](#business-calendar). See the
 [changelog](CHANGELOG.md).
 
 **Do not use `v0.1.0.`** Review found a quadratic regex reachable from any route
@@ -292,34 +293,60 @@ await inTransaction(pool, async (client) => {
   `AUDIT_NONE`. `AUDIT_NONE` means nothing was there: before a create, or
   after a removal. It may be on one side only. No hash or row reference stands
   in for a figure. Put row pointers in `detail` as context.
-- **Whole cents.** A figure is one of three things:
-  - a safe integer: cents, a count, or hundredths;
-  - an exact decimal string, for a whole number beyond 2^53;
+- **Whole units, one stored form each.** A figure is one of three things:
+  - a safe integer: cents, hundredths, a count or minutes;
+  - an exact decimal string, only for a whole number outside the safe-integer
+    range;
   - `null` when the figure is missing, never 0.
+
   A value may also be a plain object of named figures (`{ cents, count }`).
-  Fractions, unsafe integers and -0 are refused: the kit records figures, it
-  never rounds them.
+  Fractions, -0, and decimal strings for safe numbers (`"5"`) are refused: the
+  kit records figures, it never rounds or reformats them. There is no digit
+  cap. The 64 KiB event limit bounds a decimal string's length.
 - **The correlation ID** is required. In a request, use
   `auditCorrelationId(res)`. It is the request ID on the response's
   `X-Request-ID` and on the `http_request` log line, so the event, the
-  response and the log join up. Telemetry keeps an inbound `X-Request-ID` only
-  when it is 1 to 200 visible ASCII characters, and mints a UUID otherwise.
-  Scheduled work passes its own run ID.
-- **Read once, then checked.** The constructor copies its input's own data
-  properties once, then checks the copy. It refuses accessors, `__proto__`
-  and non-plain objects, so what is checked is exactly what is stored. It
-  also refuses:
-  - an unknown field;
-  - control, invisible or bidi characters in IDs, and surrounding whitespace;
-  - bidi controls in the reason (tabs and line breaks are fine);
-  - anything over 64 KiB.
+  response and the log join up. Telemetry keeps an ID only when it is 1 to
+  200 visible ASCII characters, and mints a UUID otherwise. An ID a server
+  set on `res.locals.requestId` before telemetry runs wins over the header,
+  under the same rule. Scheduled work passes its own run ID.
+
+  > **A well-formed inbound `X-Request-ID` is still chosen by the caller**,
+  > and an audit event keeps it for as long as the figure. An app that
+  > writes money should set a server-issued ID first. Period Report's
+  > `installTrustedRequestId` does this (SEC-04).
+- **Read once, then checked.** The constructor copies its input's own,
+  enumerable data properties once into null-prototype objects, then checks
+  the copy. What is checked is exactly what is stored. A polluted
+  `Object.prototype` can neither supply nor swallow a value. It refuses:
+  - accessors, hidden and symbol keys, and `__proto__`;
+  - named properties on a list, and class instances;
+  - an unknown field.
+
+  An explicit `undefined` for `reason`, `detail` or `subject.location` means
+  absent. The reader requires every part.
+- **Text rules.**
+  - **IDs** refuse controls, format characters, lone surrogates, line and
+    paragraph separators, default-ignorable code points (U+034F, U+3164,
+    U+FE0F and others), noncharacters, and U+2800. They also refuse leading
+    or trailing whitespace.
+  - **Reasons** may carry tabs, LF and CRLF, but no lone CR, other controls,
+    bidi marks or controls, or other format characters.
+  - **Locations** follow Portal's pattern, `^[a-z0-9][a-z0-9-]*$`, and the
+    kit caps them at 100 characters.
+  - **Size:** anything over 64 KiB is refused. The check counts real bytes,
+    and the minimum size of a list or object is checked before any entry is
+    read.
 
   Let a refusal fail the write.
 - **The detail guard is a backstop, not a personal-data filter.** It refuses
-  a key named like a secret, matched on whole name segments. `token`,
-  `accessToken`, `password`, `apiKey`, `session`, `sessionId`, `jwt`,
-  `bearer`, `authHeader` and `rawJson` are refused, but `tipTokens` is not.
-  Deciding what personal data belongs in an event is still the app's job.
+  a key named like a secret, matched on whole name segments by a single-pass
+  splitter. Singular and plural forms are both refused: `token`,
+  `accessTokens`, `password`, `apiKeys`, `session`, `sessions`, `jwt`,
+  `bearer`, `authHeader`, `rawJson` and similar. `tipToken` and `tipTokens`
+  (tip counts) are allowed. The matcher keeps no intermediate list, so a
+  polluted `Array.prototype` setter cannot hide a segment. Deciding what personal data belongs in an event
+  is still the app's job.
 - **`auditHash(payload)`** digests a large non-money payload for `detail`.
   It proves the payload was not changed. It does not hide it: a short or
   guessable payload can be recovered by trying candidates.
@@ -444,7 +471,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 108 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 135 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

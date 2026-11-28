@@ -76,11 +76,14 @@ export interface AuditEventInput {
         readonly [key: string]: AuditJson;
     };
 }
-/** A SHA-256 digest of a payload's canonical JSON, for `detail`. */
-export interface AuditDigest {
+/**
+ * A SHA-256 digest of a payload's canonical JSON, for `detail`. A type alias,
+ * not an interface, so it is assignable inside `detail` without a cast.
+ */
+export type AuditDigest = {
     readonly algorithm: "sha256";
     readonly digest: string;
-}
+};
 /**
  * Build a fleet audit event. Pure: the same input always gives the same,
  * deep-frozen event, which shares no objects with the input.

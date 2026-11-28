@@ -35,30 +35,46 @@ const MIN_TIME = 0; // 1970-01-01T00:00:00.000Z
 const MAX_TIME = Date.UTC(9999, 11, 31, 23, 59, 59, 999); // the last four-digit year
 // Lower-case tokens: `salary_override.set`, `manager_salary`.
 const TOKEN = /^[a-z][a-z0-9_.-]{0,99}$/;
-// Portal location keys: `burlington`, `the-mule-hamilton`.
+// Portal location keys: `burlington`, `the-mule-hamilton`. Portal's own
+// pattern is `^[a-z0-9][a-z0-9-]*$`; the kit also caps a key at 100 characters.
 const LOCATION = /^[a-z0-9][a-z0-9-]{0,99}$/;
 // Names inside a figure object: `cents`, `count`, `hundredths`.
 const FIGURE_NAME = /^[a-z][A-Za-z0-9_]{0,63}$/;
-// An exact whole number as text: no sign on zero, no leading zeros, ASCII digits.
-const DECIMAL = /^(0|-?[1-9][0-9]{0,39})$/;
-// IDs: no control or format characters (zero-width, bidi, BOM), no line or
-// paragraph separators. Leading and trailing whitespace is refused separately.
-const ID_FORBIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-// Reason text may carry tab, line feed and carriage return; nothing else below
-// U+0020, nor DEL and the C1 controls.
-const REASON_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
-// Bidi embedding, override and isolate controls can make "0001" read as "1000".
-const REASON_BIDI = /[‪-‮⁦-⁩]/;
+// An exact whole number as text, ASCII digits with no leading zero. Accepted
+// only outside the safe-integer range (decision 4: one stored form per figure),
+// so its length is bounded by the 64 KiB event budget, not by a digit cap.
+const DECIMAL = /^-?[1-9][0-9]*$/;
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+// IDs refuse anything that is invisible, blank-looking or not a character:
+// controls (Cc), format characters (Cf: zero-width, bidi, BOM, soft hyphen,
+// tags), lone surrogates (Cs), line and paragraph separators (Zl, Zp),
+// Default_Ignorable_Code_Point (U+034F, U+115F, U+3164, U+FE0F, U+FFA0 ...),
+// noncharacters (U+FFFE, U+FFFF ...), and the blank braille pattern U+2800.
+// Leading and trailing whitespace is refused separately.
+const ID_FORBIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}\u2800]/u;
+// Reason text may carry tab, line feed, and carriage return only as part of
+// CRLF; nothing else below U+0020, nor DEL and the C1 controls.
+const REASON_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\r(?!\n)/;
+// Bidi marks, embeddings, overrides and isolates can make "0001" read as "1000".
+const REASON_BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+// Every other format character (zero-width, BOM, soft hyphen, tags) and the
+// line and paragraph separators.
+const REASON_FORMAT = /[\p{Cf}\p{Zl}\p{Zp}]/u;
 // A backstop, not a personal-data filter: a detail key named like a secret is
 // refused, matched on whole name segments so `tipTokens` is not.
+// Plurals are refused too (`accessTokens`, `apiKeys`); `tipTokens` and
+// `tipToken` are tip counts, not credentials, and are allowed by name.
 const SECRET_SEGMENTS = new Set([
-    "token", "secret", "password", "passwd", "credential", "credentials", "cookie",
-    "authorization", "session", "jwt", "bearer", "apikey",
+    "token", "tokens", "secret", "secrets", "password", "passwords", "passwd", "credential",
+    "credentials", "cookie", "cookies", "authorization", "session", "sessions", "jwt", "jwts",
+    "bearer", "apikey", "apikeys",
 ]);
 const SECRET_PAIRS = new Set([
-    "api key", "auth header", "raw json", "normalized json", "object key", "object ref",
-    "session id", "access key", "private key",
+    "api key", "api keys", "auth header", "auth headers", "raw json", "normalized json",
+    "object key", "object keys", "object ref", "object refs", "session id", "session ids",
+    "access key", "access keys", "private key", "private keys",
 ]);
+const TIP_COUNTS = new Set(["token", "tokens"]);
 const INPUT_KEYS = ["at", "actor", "action", "subject", "before", "after", "correlationId", "reason", "detail"];
 const EVENT_KEYS = ["shape", "occurredAt", "actor", "action", "subject", "before", "after", "correlationId", "reason", "detail"];
 const SUBJECT_KEYS = ["kind", "id", "location"];
@@ -70,7 +86,7 @@ const SUBJECT_KEYS = ["kind", "id", "location"];
 export function createAuditEvent(input) {
     const fields = topLevel(input, "createAuditEvent", INPUT_KEYS);
     const occurredAt = isoTime(fields.get("at"));
-    return build(snapshotParts(fields), occurredAt, "create");
+    return build(snapshotParts(fields, "create"), occurredAt, "create");
 }
 /**
  * Check an event read back from storage or an export file, and return it in
@@ -91,7 +107,7 @@ export function readAuditEvent(raw) {
     if (typeof occurredAt !== "string" || !isCanonicalInstant(occurredAt)) {
         throw new RangeError("A stored audit event needs its time in canonical ISO form, years 1970 to 9999");
     }
-    return build(snapshotParts(fields), occurredAt, "read");
+    return build(snapshotParts(fields, "read"), occurredAt, "read");
 }
 const PARTS = [
     ["actor", "An audit event's actor"],
@@ -103,11 +119,17 @@ const PARTS = [
     ["reason", "An audit event's reason"],
     ["detail", "An audit event's detail"],
 ];
-function snapshotParts(fields) {
+// In the constructor an explicit `undefined` for an optional part means absent.
+// The reader stays strict: a stored event has every part.
+const OPTIONAL_PARTS = new Set(["reason", "detail"]);
+function snapshotParts(fields, mode) {
     const budget = { left: MAX_EVENT_BYTES };
-    const parts = {};
+    const parts = Object.create(null);
     for (const [key, where] of PARTS) {
-        parts[key] = fields.has(key) ? snapshot(fields.get(key), where, 0, budget) : undefined;
+        const raw = fields.get(key);
+        const absent = !fields.has(key) || (mode === "create" && raw === undefined && OPTIONAL_PARTS.has(key));
+        const optional = mode === "create" && key === "subject" ? ["location"] : [];
+        define(parts, key, absent ? undefined : snapshot(raw, where, 0, budget, optional));
     }
     return parts;
 }
@@ -179,7 +201,7 @@ function stateOf(raw, side) {
         throw new TypeError(`${where} must be a state from auditValue or AUDIT_NONE`);
     }
     const state = raw;
-    switch (own(state, "kind")) {
+    switch (state.kind) {
         case "value":
             onlyKeys(state, ["kind", "value"], where);
             if (!Object.hasOwn(state, "value"))
@@ -204,7 +226,7 @@ function figureOf(raw, where) {
                 throw new RangeError(`${where} figure name ${JSON.stringify(name)} is not a lower-camel name`);
             }
             if (!isFigureNumber(raw[name])) {
-                throw new RangeError(`${where} figure ${name} must be whole cents (a safe integer), an exact decimal string or null`);
+                throw new RangeError(`${where} figure ${name} must be whole cents (a safe integer), an exact decimal string beyond the safe range, or null`);
             }
         }
         return raw;
@@ -216,19 +238,23 @@ function isFigureNumber(value) {
         return true;
     if (typeof value === "number")
         return Number.isSafeInteger(value) && !Object.is(value, -0);
-    if (typeof value === "string")
-        return DECIMAL.test(value);
+    if (typeof value === "string") {
+        if (!DECIMAL.test(value))
+            return false;
+        const big = BigInt(value);
+        return big > MAX_SAFE || big < -MAX_SAFE;
+    }
     return false;
 }
 // --- the parts ---------------------------------------------------------------
 function actorOf(raw) {
     const actor = plainObject(raw, "An audit event needs an actor object");
     onlyKeys(actor, ["kind", "id"], "An audit event's actor");
-    const kind = own(actor, "kind");
+    const kind = actor.kind;
     if (kind !== "person" && kind !== "system") {
         throw new RangeError("An audit event's actor must be a person or system");
     }
-    return { kind, id: text(own(actor, "id"), "An audit event's actor ID") };
+    return { kind, id: text(actor.id, "An audit event's actor ID") };
 }
 function subjectOf(raw, mode) {
     const subject = plainObject(raw, "An audit event needs a subject object");
@@ -239,7 +265,7 @@ function subjectOf(raw, mode) {
                 throw new RangeError(`A stored audit event's subject is missing ${key}`);
         }
     }
-    const location = own(subject, "location");
+    const location = subject.location;
     let locationKey = null;
     if (location !== undefined && location !== null) {
         if (typeof location !== "string")
@@ -250,8 +276,8 @@ function subjectOf(raw, mode) {
         locationKey = location;
     }
     return {
-        kind: token(own(subject, "kind"), "subject kind"),
-        id: text(own(subject, "id"), "An audit event's subject ID"),
+        kind: token(subject.kind, "subject kind"),
+        id: text(subject.id, "An audit event's subject ID"),
         location: locationKey,
     };
 }
@@ -263,10 +289,13 @@ function reasonOf(raw) {
     if (raw.length > MAX_REASON)
         throw new RangeError(`An audit event's reason must be at most ${MAX_REASON} characters`);
     if (REASON_CONTROL.test(raw)) {
-        throw new RangeError("An audit event's reason must not contain control characters other than tabs and line breaks");
+        throw new RangeError("An audit event's reason must not contain control characters other than tabs, LF and CRLF");
     }
     if (REASON_BIDI.test(raw)) {
         throw new RangeError("An audit event's reason must not contain text-direction controls");
+    }
+    if (REASON_FORMAT.test(raw)) {
+        throw new RangeError("An audit event's reason must not contain invisible format characters or line separators");
     }
     return raw;
 }
@@ -302,13 +331,57 @@ function leakingKey(value, path) {
     return null;
 }
 function namedLikeASecret(key) {
-    const segments = key
-        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-        .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-        .split(/[^A-Za-z0-9]+/)
-        .filter(Boolean)
-        .map((segment) => segment.toLowerCase());
-    return segments.some((segment, index) => SECRET_SEGMENTS.has(segment) || (index > 0 && SECRET_PAIRS.has(`${segments[index - 1]} ${segment}`)));
+    let previous = "";
+    let found = false;
+    eachNameSegment(key, (segment) => {
+        if (found)
+            return;
+        const tipCount = previous === "tip" && TIP_COUNTS.has(segment);
+        if (!tipCount && (SECRET_SEGMENTS.has(segment) || SECRET_PAIRS.has(`${previous} ${segment}`)))
+            found = true;
+        previous = segment;
+    });
+    return found;
+}
+function charKind(code) {
+    if (code >= 65 && code <= 90)
+        return "upper";
+    if (code >= 97 && code <= 122)
+        return "lower";
+    if (code >= 48 && code <= 57)
+        return "digit";
+    return "other";
+}
+/**
+ * Walk a key's lower-case name segments in one pass, with no intermediate
+ * array (so a polluted Array.prototype setter cannot swallow one). A segment
+ * ends at any non-ASCII-alphanumeric, before an upper-case letter that follows
+ * a lower-case letter or digit (`accessToken`), and before the last upper-case
+ * letter of a run that a lower-case letter follows (`APIKey` is `api`, `key`).
+ */
+function eachNameSegment(key, visit) {
+    let start = -1;
+    for (let index = 0; index <= key.length; index += 1) {
+        const kind = index < key.length ? charKind(key.charCodeAt(index)) : "other";
+        if (kind === "other") {
+            if (start >= 0)
+                visit(key.slice(start, index).toLowerCase());
+            start = -1;
+            continue;
+        }
+        if (start < 0) {
+            start = index;
+            continue;
+        }
+        if (kind === "upper") {
+            const previous = charKind(key.charCodeAt(index - 1));
+            const next = index + 1 < key.length ? charKind(key.charCodeAt(index + 1)) : "other";
+            if (previous === "lower" || previous === "digit" || (previous === "upper" && next === "lower")) {
+                visit(key.slice(start, index).toLowerCase());
+                start = index;
+            }
+        }
+    }
 }
 function token(raw, name) {
     if (typeof raw !== "string")
@@ -357,33 +430,51 @@ function canonicalJson(value) {
     return `{${entries.join(",")}}`;
 }
 /**
- * Copy a value into fresh plain JSON, reading only own data properties, once.
- * Refuses accessors, `__proto__`, holes, class instances and anything JSON
- * would not give back unchanged. A cycle never reaches the bottom, so the depth
- * limit refuses it. The budget is a lower bound on the canonical size, so an
- * oversized input is refused before it is all copied.
+ * Copy a value into fresh JSON, reading only own, enumerable data properties,
+ * once. Objects become null-prototype copies written with defineProperty, so a
+ * polluted or setter-bearing Object.prototype can neither supply nor swallow a
+ * value. Refuses accessors, hidden and symbol keys, `__proto__`, holes, named
+ * properties on arrays, class instances, and anything JSON would not give back
+ * unchanged. A cycle never reaches the bottom, so the depth limit refuses it.
+ *
+ * The budget counts the canonical bytes exactly, and a container's minimum
+ * size is checked against it before any of its entries is read, so an
+ * oversized input is refused before it is copied.
  */
-function snapshot(value, where, depth, budget) {
+function snapshot(value, where, depth, budget, optional = []) {
     if (depth > MAX_DEPTH)
         throw new RangeError(`${where} is nested too deeply`);
-    if (value === null || typeof value === "boolean")
+    if (value === null)
         return spend(budget, 4, value);
+    if (typeof value === "boolean")
+        return spend(budget, value ? 4 : 5, value);
     if (typeof value === "string")
-        return spend(budget, Buffer.byteLength(value, "utf8") + 2, value);
+        return spend(budget, Buffer.byteLength(JSON.stringify(value), "utf8"), value);
     if (typeof value === "number") {
         if (!Number.isFinite(value) || Object.is(value, -0)) {
             throw new RangeError(`${where} must hold finite numbers, and not -0`);
         }
-        return spend(budget, 1, value);
+        return spend(budget, String(value).length, value);
     }
     if (typeof value !== "object")
         throw new TypeError(`${where} must hold only JSON values`);
-    spend(budget, 2, null);
     if (Array.isArray(value)) {
-        const items = [];
         const length = value.length;
+        // Every entry is at least one byte, with a comma between entries.
+        if (2 + Math.max(0, 2 * length - 1) > budget.left)
+            throw tooLarge();
+        for (const key of Reflect.ownKeys(value)) {
+            if (typeof key === "symbol")
+                throw new TypeError(`${where} must not have symbol keys`);
+            if (key === "length")
+                continue;
+            if (!isIndex(key, length))
+                throw new RangeError(`${where} must not carry named properties on a list (${key})`);
+        }
+        spend(budget, 2 + Math.max(0, length - 1), null);
+        const items = [];
         for (let index = 0; index < length; index += 1) {
-            items.push(snapshot(ownData(value, String(index), where, true), where, depth + 1, budget));
+            define(items, String(index), snapshot(ownData(value, String(index), where, true), where, depth + 1, budget));
         }
         return items;
     }
@@ -391,14 +482,31 @@ function snapshot(value, where, depth, budget) {
     if (proto !== Object.prototype && proto !== null) {
         throw new TypeError(`${where} must hold only plain objects`);
     }
-    const copy = {};
-    for (const key of Object.keys(value)) {
+    const keys = Reflect.ownKeys(value);
+    // Every entry is at least `"":0`, with a comma between entries.
+    if (2 + Math.max(0, 5 * keys.length - 1) > budget.left)
+        throw tooLarge();
+    const copy = Object.create(null);
+    let entries = 0;
+    for (const key of keys) {
+        if (typeof key === "symbol")
+            throw new TypeError(`${where} must not have symbol keys`);
         if (key === "__proto__")
             throw new RangeError(`${where} must not carry a __proto__ key`);
-        spend(budget, Buffer.byteLength(key, "utf8") + 3, null);
-        copy[key] = snapshot(ownData(value, key, where, false), where, depth + 1, budget);
+        const item = ownData(value, key, where, false);
+        if (item === undefined && optional.includes(key))
+            continue;
+        spend(budget, Buffer.byteLength(JSON.stringify(key), "utf8") + 1, null);
+        define(copy, key, snapshot(item, where, depth + 1, budget));
+        entries += 1;
     }
+    spend(budget, 2 + Math.max(0, entries - 1), null);
     return copy;
+}
+function isIndex(key, length) {
+    if (!/^(0|[1-9][0-9]*)$/.test(key))
+        return false;
+    return Number(key) < length;
 }
 function ownData(record, key, where, required) {
     const descriptor = Object.getOwnPropertyDescriptor(record, key);
@@ -407,14 +515,27 @@ function ownData(record, key, where, required) {
             throw new TypeError(`${where} must not have holes`);
         return undefined;
     }
-    if (!("value" in descriptor))
+    // Own checks on the descriptor itself: a polluted Object.prototype.value
+    // must not turn an accessor into a data property.
+    if (!Object.hasOwn(descriptor, "value"))
         throw new TypeError(`${where} must not have an accessor property (${key})`);
+    if (descriptor.enumerable !== true)
+        throw new TypeError(`${where} must not have a hidden property (${key})`);
     return descriptor.value;
+}
+/** Write a property without consulting any setter on the prototype chain. */
+function define(target, key, value) {
+    // A null-prototype descriptor: a polluted Object.prototype.get cannot turn it
+    // into an accessor.
+    Object.defineProperty(target, key, { __proto__: null, value, enumerable: true, writable: true, configurable: true });
+}
+function tooLarge() {
+    return new RangeError("An audit event must serialize within 64 KiB");
 }
 function spend(budget, bytes, value) {
     budget.left -= bytes;
     if (budget.left < 0)
-        throw new RangeError("An audit event must serialize within 64 KiB");
+        throw tooLarge();
     return value;
 }
 function deepFreeze(value) {
@@ -431,8 +552,13 @@ function topLevel(raw, where, allowed) {
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
         throw new TypeError(`${where} takes an event object`);
     }
+    const proto = Object.getPrototypeOf(raw);
+    if (proto !== Object.prototype && proto !== null)
+        throw new TypeError(`${where} takes a plain event object`);
     const fields = new Map();
-    for (const key of Object.keys(raw)) {
+    for (const key of Reflect.ownKeys(raw)) {
+        if (typeof key === "symbol")
+            throw new TypeError(`${where} must not have symbol keys`);
         if (key === "__proto__")
             throw new RangeError(`${where} must not carry a __proto__ key`);
         if (!allowed.includes(key))
@@ -441,10 +567,8 @@ function topLevel(raw, where, allowed) {
     }
     return fields;
 }
-/** An own property only: a polluted Object.prototype must never supply a part. */
-function own(record, key) {
-    return Object.hasOwn(record, key) ? record[key] : undefined;
-}
+// Parts are read straight off the snapshot: its objects have no prototype, so a
+// polluted Object.prototype can never supply a part.
 function plainObject(raw, message) {
     if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw))
         throw new TypeError(message);

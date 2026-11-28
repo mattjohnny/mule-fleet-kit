@@ -156,10 +156,18 @@ export function isWellFormedRequestId(value) {
  * so the log line, the response header and any audit event always carry the
  * same ID (Matt, "Keep valid", mule-workspace#880, 2026-11-28). Until 0.6.0 a
  * malformed header was kept, cut to 200 characters.
+ *
+ * An ID already on `res.locals.requestId` wins over the header, because a
+ * server put it there (Period Report's `installTrustedRequestId` issues one, so
+ * a caller cannot choose the ID its money writes are recorded under). It is
+ * held to the same rule: a malformed pre-set ID is replaced by a minted UUID.
  */
 export function ensureRequestId(req, res) {
+    const preset = res.locals?.requestId;
     const inbound = req.get("x-request-id");
-    const id = requestId(res) || (isWellFormedRequestId(inbound) ? inbound : undefined) || crypto.randomUUID();
+    const id = preset !== undefined
+        ? isWellFormedRequestId(preset) ? preset : crypto.randomUUID()
+        : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();
     res.setHeader("X-Request-ID", id);
     res.locals.requestId = id;
     return id;
@@ -226,9 +234,12 @@ export function redactPath(path) {
  * payload never reaches anything registered later, and that 413 is exactly the
  * one worth seeing.
  *
- * An inbound `X-Request-ID` is honoured so a chain of calls shares one id. It is
- * length-capped and never parsed, so a hostile value is a nuisance at worst, but
- * it does mean the id is caller-controlled and not proof of anything.
+ * An inbound `X-Request-ID` is honoured so a chain of calls shares one id, but
+ * only when it is 1 to 200 visible ASCII characters (`isWellFormedRequestId`);
+ * otherwise a UUID is minted. A well-formed inbound id is still chosen by the
+ * caller and proves nothing, and an audit event records it permanently: an app
+ * that writes money should set a server-issued id on `res.locals.requestId`
+ * before this middleware, which then keeps it.
  *
  * Logged paths are passed through `redactPath`, so a capability token sitting in
  * a path segment does not reach the log source.

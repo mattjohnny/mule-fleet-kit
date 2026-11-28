@@ -4,3 +4,4 @@ export { installTerminalErrorHandler } from "./terminal-error.js";
 export { pingHeartbeat, runTrackedJob, type TrackedJobOptions, } from "./jobs.js";
 export { addWeek53, businessDayOf, periodOf, prefillFiscalYear, type BusinessDay, type CalendarPeriod, type FiscalYear, type Period, } from "./calendar.js";
 export { installRenderCallerAttribution, type CallerKey, type RenderCallerAttributionOptions, } from "./caller-attribution.js";
+export { AUDIT_EVENT_SHAPE, AUDIT_NONE, auditCorrelationId, auditHash, auditRef, auditValue, canonicalAuditJson, createAuditEvent, readAuditEvent, type AuditActor, type AuditEvent, type AuditEventInput, type AuditJson, type AuditState, type AuditSubject, } from "./audit-event.js";

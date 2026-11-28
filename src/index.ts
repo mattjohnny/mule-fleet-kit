@@ -27,6 +27,12 @@
 //   await runTrackedJob("nightly-roster", () => captureRoster(), {
 //     heartbeatUrl: process.env.ROSTER_HEARTBEAT_URL,
 //   });
+//
+// And for each write to a pay, hours, tip, cash or deposit figure, inside the
+// same transaction as the write (day-one standard 34; ADR 0001):
+//
+//   const event = createAuditEvent({ at, actor, action, subject, before, after,
+//     correlationId: auditCorrelationId(res) });
 
 export {
   buildSha,
@@ -70,3 +76,21 @@ export {
   type CallerKey,
   type RenderCallerAttributionOptions,
 } from "./caller-attribution.js";
+
+export {
+  AUDIT_EVENT_SHAPE,
+  AUDIT_NONE,
+  auditCorrelationId,
+  auditHash,
+  auditRef,
+  auditValue,
+  canonicalAuditJson,
+  createAuditEvent,
+  readAuditEvent,
+  type AuditActor,
+  type AuditEvent,
+  type AuditEventInput,
+  type AuditJson,
+  type AuditState,
+  type AuditSubject,
+} from "./audit-event.js";

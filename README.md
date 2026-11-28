@@ -2,18 +2,20 @@
 
 Shared infrastructure for The Mule's app fleet. Use the kit's Render caller
 attribution, structured logging, error telemetry, terminal error handler,
-tracked jobs and heartbeats, and business calendar across apps. Each app owns
+tracked jobs and heartbeats, business calendar, and audit-event shape across
+apps. Each app owns
 its routes, thresholds, roles, and responses.
 
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.5.0
+npm install github:mattjohnny/mule-fleet-kit#v0.6.0
 ```
 
-**v0.5.0** was released on 2026-11-07. It adds the
-[business calendar](#business-calendar) and carries the 0.4.1 changes listed in
-the [changelog](CHANGELOG.md).
+**v0.6.0** adds the [audit-event shape](#audit-events) (prepared 2026-11-28;
+use the tag only once it exists). **v0.5.0**, released 2026-11-07, added the
+[business calendar](#business-calendar) and carried the 0.4.1 changes. See the
+[changelog](CHANGELOG.md).
 
 **Do not use `v0.1.0.`** Review found a quadratic regex reachable from any route
 that puts request text in an error message (12.8 seconds of blocked event loop
@@ -244,6 +246,60 @@ periodOf("2026-11-07", [fy2027]); // { fiscalYear: 2027, period: 1, start: "2026
   read back from a database can be handed straight in; no function changes its
   input.
 
+## Audit events
+
+Day-one standard 34: every write to a pay, hours, tip, cash or deposit figure
+records an audit event in one shared shape. The kit owns that shape. The app
+owns where it is kept ([ADR 0001](docs/adr/0001-audit-event-shape-not-storage.md)).
+
+```ts
+import { auditCorrelationId, auditValue, canonicalAuditJson, createAuditEvent } from "@mule/fleet-kit";
+
+await inTransaction(pool, async (client) => {
+  const at = now();
+  // ... the write itself ...
+  const event = createAuditEvent({
+    at,
+    actor: { kind: "person", id: personId },
+    action: "salary_override.set",
+    subject: { kind: "manager_salary", id: `${staffId}:${line}`, location: locationKey },
+    before: auditValue(previousCents),   // null if the figure was missing
+    after: auditValue(newCents),
+    correlationId: auditCorrelationId(res),
+    reason,
+  });
+  await client.query("INSERT INTO audit_events (event) VALUES ($1)", [canonicalAuditJson(event)]);
+});
+```
+
+- **The kit owns the shape:** `mule.audit-event/1`, with `occurredAt`, `actor`
+  (`person` or `system`), `action` (a lower-case token), `subject` (kind, ID and
+  Portal location key), `before`, `after`, `correlationId`, `reason` and
+  `detail`.
+- **The app owns the rest:** the table, IDs, ordering, any chain, reject
+  triggers, the transaction, retention (at least as long as the figure),
+  export and who may read it, and the ratchet against new unrecorded writes.
+  Nothing is backfilled.
+- **Each side of a change** is one of four states. `auditValue(x)` is the
+  figure itself, and `auditValue(null)` means it was missing (never 0).
+  `auditHash(x)` is a SHA-256 of its canonical JSON. `auditRef(id)` names an
+  immutable row the app keeps. `AUDIT_NONE` means nothing was there: before a
+  create, or after a removal. An event with `none` on both sides is refused.
+- **The correlation ID** is required. In a request, use
+  `auditCorrelationId(res)`. It is the request ID on the response's
+  `X-Request-ID` and on the `http_request` log line, so the event, the
+  response and the log join up. It refuses when request telemetry is not
+  installed. Scheduled work passes its own run ID.
+- **Pure and strict.** The constructor reads no clock and does no I/O. It
+  returns a deep-frozen copy and refuses an unknown field, a non-JSON value
+  (`NaN`, `undefined`, `Date`, `bigint`), control characters in IDs, a
+  secret-named key in `detail` (`token`, `password`, `apiKey`, `raw_json` and
+  similar), and anything over 64 KiB. Let a refusal fail the write.
+- **Store and export with `canonicalAuditJson`.** Keys are sorted and there is
+  no whitespace, so equal events give equal strings. Read stored or exported
+  events back through `readAuditEvent`, which applies the same checks and
+  refuses another shape version.
+
 ## Events
 
 | event | level | when |
@@ -360,7 +416,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 61 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 86 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

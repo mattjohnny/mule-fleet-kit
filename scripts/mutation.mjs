@@ -413,6 +413,156 @@ const MUTATIONS = [
     from: "    if (previousEnd !== undefined && start !== previousEnd + DAY_MS) {",
     to: "    if (false) {",
   },
+  {
+    name: "the audit constructor reads the clock instead of the time it is given",
+    file: "audit-event.ts",
+    from: "  return build(record, at.toISOString());",
+    to: "  return build(record, new Date().toISOString());",
+  },
+  {
+    name: "an audit actor of any kind is accepted",
+    file: "audit-event.ts",
+    from: "  if (kind !== \"person\" && kind !== \"system\") {",
+    to: "  if (false) {",
+  },
+  {
+    name: "an audit action is not checked",
+    file: "audit-event.ts",
+    from: "  const action = token(record.action, \"action\");",
+    to: "  const action = record.action as string;",
+  },
+  {
+    name: "an audit subject location is not checked",
+    file: "audit-event.ts",
+    from: "    location: location === undefined || location === null ? null : token(location, \"location\"),",
+    to: "    location: (location ?? null) as string | null,",
+  },
+  {
+    name: "an audit event that records no figure on either side is accepted",
+    file: "audit-event.ts",
+    from: "  if (before.kind === \"none\" && after.kind === \"none\") {",
+    to: "  if (false) {",
+  },
+  {
+    name: "an audit correlation ID of any text is accepted",
+    file: "audit-event.ts",
+    from: "  if (!CORRELATION.test(correlationId)) {",
+    to: "  if (!correlationId) {",
+  },
+  {
+    name: "audit IDs may carry control characters",
+    file: "audit-event.ts",
+    from: "  if (!raw.trim() || raw.length > MAX_ID || CONTROL.test(raw)) {",
+    to: "  if (!raw.trim() || raw.length > MAX_ID) {",
+  },
+  {
+    name: "an all-space audit ID is accepted",
+    file: "audit-event.ts",
+    from: "  if (!raw.trim() || raw.length > MAX_ID || CONTROL.test(raw)) {",
+    to: "  if (!raw || raw.length > MAX_ID || CONTROL.test(raw)) {",
+  },
+  {
+    name: "an audit value may hold NaN or Infinity",
+    file: "audit-event.ts",
+    from: "    if (!Number.isFinite(value)) throw new RangeError(`An audit event's ${name} must hold finite numbers`);",
+    to: "    if (false) throw new RangeError(`An audit event's ${name} must hold finite numbers`);",
+  },
+  {
+    name: "an audit value may hold a Date or class instance",
+    file: "audit-event.ts",
+    from: "  if (proto !== Object.prototype && proto !== null) {",
+    to: "  if (false) {",
+  },
+  {
+    name: "audit detail may carry a secret-named key",
+    file: "audit-event.ts",
+    from: "  if (leak) throw new RangeError(",
+    to: "  if (false) throw new RangeError(",
+  },
+  {
+    name: "the audit detail leak guard does not look inside nested objects",
+    file: "audit-event.ts",
+    from: "      const found = leakingKey(item, [...path, key]);",
+    to: "      const found = null;",
+  },
+  {
+    name: "an audit input or stored event may carry an unknown field",
+    file: "audit-event.ts",
+    from: "    if (!allowed.includes(key)) throw new RangeError(",
+    to: "    if (false) throw new RangeError(",
+  },
+  {
+    name: "the audit event is not frozen",
+    file: "audit-event.ts",
+    from: "    Object.freeze(value);\n  }\n  return value;",
+    to: "  }\n  return value;",
+  },
+  {
+    name: "the audit event shares the caller's detail object",
+    file: "audit-event.ts",
+    from: "  return jsonCopy(raw, \"detail\", 0) as { readonly [key: string]: AuditJson };",
+    to: "  return raw as { readonly [key: string]: AuditJson };",
+  },
+  {
+    name: "the audit event shares the caller's figure",
+    file: "audit-event.ts",
+    from: "      return { kind: \"value\", value: jsonCopy(state.value, side, 0) };",
+    to: "      return { kind: \"value\", value: state.value as AuditJson };",
+  },
+  {
+    name: "canonical audit JSON keeps keys in insertion order",
+    file: "audit-event.ts",
+    from: "  const entries = Object.keys(value)\n    .sort()\n",
+    to: "  const entries = Object.keys(value)\n",
+  },
+  {
+    name: "auditHash digests plain JSON, so key order changes the hash",
+    file: "audit-event.ts",
+    from: "  const digest = crypto.createHash(\"sha256\").update(canonicalJson(copy), \"utf8\").digest(\"hex\");",
+    to: "  const digest = crypto.createHash(\"sha256\").update(JSON.stringify(copy), \"utf8\").digest(\"hex\");",
+  },
+  {
+    name: "readAuditEvent accepts another shape version",
+    file: "audit-event.ts",
+    from: "  if (record.shape !== AUDIT_EVENT_SHAPE) {",
+    to: "  if (false) {",
+  },
+  {
+    name: "readAuditEvent accepts a non-canonical time",
+    file: "audit-event.ts",
+    from: "  if (typeof occurredAt !== \"string\" || !isCanonicalInstant(occurredAt)) {",
+    to: "  if (typeof occurredAt !== \"string\") {",
+  },
+  {
+    name: "an audit hash digest of any text is accepted",
+    file: "audit-event.ts",
+    from: "      if (state.algorithm !== \"sha256\" || typeof state.digest !== \"string\" || !DIGEST.test(state.digest)) {",
+    to: "      if (state.algorithm !== \"sha256\" || typeof state.digest !== \"string\") {",
+  },
+  {
+    name: "auditCorrelationId invents an ID when the request has none",
+    file: "audit-event.ts",
+    from: "  if (!id) throw new RangeError(\"No request ID on this response; install request telemetry before the routes\");",
+    to: "  if (!id) return crypto.randomUUID();",
+  },
+  {
+    name: "an audit reason of any length is accepted",
+    file: "audit-event.ts",
+    from: "  if (raw.length > MAX_REASON || REASON_CONTROL.test(raw)) {",
+    to: "  if (REASON_CONTROL.test(raw)) {",
+  },
+  {
+    name: "an audit event of any size is accepted",
+    file: "audit-event.ts",
+    from: "  if (Buffer.byteLength(canonicalAuditJson(event), \"utf8\") > MAX_EVENT_BYTES) {",
+    to: "  if (false) {",
+  },
+  {
+    name: "an absent audit reason becomes empty text instead of null",
+    file: "audit-event.ts",
+    from: "  if (raw === undefined || raw === null) return null;",
+    to: "  if (raw === undefined || raw === null) return \"\";",
+  },
 ];
 
 // Keep evidence outside the package, and never overwrite an earlier campaign.
@@ -481,6 +631,7 @@ function suite(name) {
     "test/express.test.js", "test/fatal.test.js", "test/hygiene.test.js",
     "test/jobs.test.js", "test/streams.test.js", "test/caller-attribution.test.js",
     "test/terminal-error.test.js", "test/calendar.test.js",
+    "test/audit-event.test.js",
   ]);
   let events;
   try {

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.0 — prepared 2026-11-28, not yet tagged
+
+A minor release adding the fleet audit-event shape (fleet-kit-to-standard
+ticket 21, mule-workspace#880, [ADR 0001](docs/adr/0001-audit-event-shape-not-storage.md)).
+Day-one standard 34 asks every write to a pay, hours, tip, cash or deposit
+figure to record one. No existing export changes, and no app has to adopt it.
+Period Report is the first adopter, under its Pass 4 finding SEC-06.
+
+- `createAuditEvent(input)`: a pure constructor for who, when, action, subject,
+  before, after and the correlation ID, plus an optional reason and detail. It
+  validates every part and returns a deep-frozen copy that shares nothing with
+  its input. It reads no clock and has no storage, chain, ordering,
+  transaction or backfill.
+- `auditValue`, `auditHash`, `auditRef` and `AUDIT_NONE`: the four states one
+  side of a change can take. `auditValue(null)` is a missing figure, not an
+  absent one. An event with nothing on either side is refused.
+- `canonicalAuditJson(event)`: the one serialization for storage, export and
+  hashing, with keys sorted and no whitespace.
+- `readAuditEvent(raw)`: the same checks on an event read back from storage
+  or an export file. It refuses another shape version, a missing or extra
+  part, and a non-canonical time.
+- `auditCorrelationId(res)`: the request ID `installRequestTelemetry`
+  assigned. It refuses when there is none rather than inventing one.
+- 35 new tests, one of them over a real Express request, and 25 new breakages
+  in the mutation gate (86 in all).
+
+After review and merge, the `v0.6.0` tag must point at the reviewed merge
+commit containing version 0.6.0 and its committed `dist/`. The `roster.md`
+row and the `standards.md` #15 scope line land in mule-fleet-docs with the tag.
+
 ## 0.5.0 — released 2026-11-07
 
 A minor release adding the fleet's first business-calendar module (End of

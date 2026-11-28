@@ -92,7 +92,9 @@ Quarterly.
   returns it, and refuses the write if `res.locals.requestId` has since been
   changed to another ID, so an event never disagrees with the log. Only
   request telemetry makes an ID usable for an audit event: caller attribution
-  alone does not, so every event has an `http_request` line. If middleware
+  alone does not. A route listed in `ignoreSuccessfulPaths` can still record
+  an event with no `http_request` line, so money routes should not be listed
+  there. If middleware
   between caller attribution and telemetry sets a different ID, telemetry
   refuses the request rather than overwrite a trusted ID with the caller's. Until 0.6.0 a malformed header was
   kept, cut to 200 characters.
@@ -111,6 +113,9 @@ Quarterly.
     this realm's `Array`.
   - `auditHash` payloads follow the same text rules, so NUL is refused there
     too.
+  - The detail guard is a backstop for ordinary camel, snake and kebab names.
+    Unusual mixed casing can slip past it (`AuThHeaders`) or catch a harmless
+    name (`tipTokenS`).
 
 The [`v0.6.0` tag](https://github.com/mattjohnny/mule-fleet-kit/tree/v0.6.0)
 points to the reviewed merge commit containing version 0.6.0 and its

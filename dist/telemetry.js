@@ -182,9 +182,11 @@ export function isWellFormedRequestId(value) {
  * a caller cannot choose the ID its money writes are recorded under). It is
  * held to the same rule: a malformed pre-set ID is replaced by a minted UUID.
  *
- * The first ID chosen for a response is kept for that response: a second call
+ * The first ID chosen for a response is kept for that response. A second call
  * (caller attribution, then request telemetry, or telemetry installed twice)
- * returns it again, whatever `res.locals` holds by then.
+ * returns it again, or throws if `res.locals.requestId` has since been changed
+ * to a different ID, so a misordered trusted-ID middleware is caught rather
+ * than overwritten.
  */
 export function ensureRequestId(req, res) {
     const kept = retainedRequestIds.get(res);

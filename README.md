@@ -314,8 +314,10 @@ await inTransaction(pool, async (client) => {
   middleware replaces `res.locals`. `auditCorrelationId(res)` returns it and
   refuses the write if `res.locals.requestId` has been changed to another ID
   after telemetry ran. The ID must come from request telemetry itself: caller
-  attribution alone does not make it usable for an audit event, so every event
-  has an `http_request` line. If middleware registered between caller
+  attribution alone does not make it usable for an audit event. A route listed
+  in `ignoreSuccessfulPaths` can still record an audit event with no
+  `http_request` line, so do not list money routes there. If middleware
+  registered between caller
   attribution and telemetry sets a different ID, telemetry refuses the request
   instead of overwriting it. Register any middleware that sets the ID before
   `installRenderCallerAttribution` and `installRequestTelemetry`. Scheduled
@@ -380,6 +382,9 @@ await inTransaction(pool, async (client) => {
     this realm's `Array`.
   - `auditHash` payloads follow the same text rules, so NUL is refused there
     too.
+  - The detail guard is a backstop for ordinary camel, snake and kebab names.
+    Unusual mixed casing can slip past it (`AuThHeaders`) or catch a harmless
+    name (`tipTokenS`).
 
 ## Events
 

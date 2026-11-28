@@ -12,9 +12,11 @@ its routes, thresholds, roles, and responses.
 npm install github:mattjohnny/mule-fleet-kit#v0.6.0
 ```
 
-**v0.6.0** adds the [audit-event shape](#audit-events) (prepared 2026-11-28;
-use the tag only once it exists). **v0.5.0**, released 2026-11-07, added the
-[business calendar](#business-calendar) and carried the 0.4.1 changes. See the
+**v0.6.0**, released 2026-11-28, adds the [audit-event shape](#audit-events)
+and keeps only well-formed inbound request IDs. **Adopt when needed:** the
+`roster.md` floor stays at v0.5.0. An app moves to v0.6.0 when it adopts the
+audit shape, with no fleet-wide one-week clock. **v0.5.0**, released
+2026-11-07, added the [business calendar](#business-calendar). See the
 [changelog](CHANGELOG.md).
 
 **Do not use `v0.1.0.`** Review found a quadratic regex reachable from any route
@@ -249,8 +251,8 @@ periodOf("2026-11-07", [fy2027]); // { fiscalYear: 2027, period: 1, start: "2026
 ## Audit events
 
 Day-one standard 34: every write to a pay, hours, tip, cash or deposit figure
-records an audit event in one shared shape. The kit owns that shape. The app
-owns where it is kept ([ADR 0001](docs/adr/0001-audit-event-shape-not-storage.md)).
+records an audit event in one shared shape. The kit owns that shape, and the
+app owns where it is kept ([fleet-docs ADR 0002](https://github.com/mattjohnny/mule-fleet-docs/blob/main/docs/adr/0002-audit-event-shape-not-storage.md)).
 
 ```ts
 import { auditCorrelationId, auditValue, canonicalAuditJson, createAuditEvent } from "@mule/fleet-kit";
@@ -267,38 +269,64 @@ await inTransaction(pool, async (client) => {
     after: auditValue(newCents),
     correlationId: auditCorrelationId(res),
     reason,
+    detail: { overrideRowId },         // a pointer, never in place of a figure
   });
   await client.query("INSERT INTO audit_events (event) VALUES ($1)", [canonicalAuditJson(event)]);
 });
 ```
 
-- **The kit owns the shape:** `mule.audit-event/1`, with `occurredAt`, `actor`
-  (`person` or `system`), `action` (a lower-case token), `subject` (kind, ID and
-  Portal location key), `before`, `after`, `correlationId`, `reason` and
-  `detail`.
-- **The app owns the rest:** the table, IDs, ordering, any chain, reject
-  triggers, the transaction, retention (at least as long as the figure),
-  export and who may read it, and the ratchet against new unrecorded writes.
+- **The kit owns the shape.** `mule.audit-event/1` has these parts:
+  - `occurredAt`;
+  - `actor`: `person` or `system`;
+  - `action`: a lower-case token;
+  - `subject`: kind, ID, and a Portal location key;
+  - `before` and `after`;
+  - `correlationId`;
+  - `reason`;
+  - `detail`.
+- **The app owns the rest:** the table, IDs, ordering, any chain and reject
+  triggers; the transaction; retention, at least as long as the figure;
+  export, and who may read it; and the ratchet against new unrecorded writes.
   Nothing is backfilled.
-- **Each side of a change** is one of four states. `auditValue(x)` is the
-  figure itself, and `auditValue(null)` means it was missing (never 0).
-  `auditHash(x)` is a SHA-256 of its canonical JSON. `auditRef(id)` names an
-  immutable row the app keeps. `AUDIT_NONE` means nothing was there: before a
-  create, or after a removal. An event with `none` on both sides is refused.
+- **Always real figures.** Each side of a change is `auditValue(figure)` or
+  `AUDIT_NONE`. `AUDIT_NONE` means nothing was there: before a create, or
+  after a removal. It may be on one side only. No hash or row reference stands
+  in for a figure. Put row pointers in `detail` as context.
+- **Whole cents.** A figure is one of three things:
+  - a safe integer: cents, a count, or hundredths;
+  - an exact decimal string, for a whole number beyond 2^53;
+  - `null` when the figure is missing, never 0.
+  A value may also be a plain object of named figures (`{ cents, count }`).
+  Fractions, unsafe integers and -0 are refused: the kit records figures, it
+  never rounds them.
 - **The correlation ID** is required. In a request, use
   `auditCorrelationId(res)`. It is the request ID on the response's
   `X-Request-ID` and on the `http_request` log line, so the event, the
-  response and the log join up. It refuses when request telemetry is not
-  installed. Scheduled work passes its own run ID.
-- **Pure and strict.** The constructor reads no clock and does no I/O. It
-  returns a deep-frozen copy and refuses an unknown field, a non-JSON value
-  (`NaN`, `undefined`, `Date`, `bigint`), control characters in IDs, a
-  secret-named key in `detail` (`token`, `password`, `apiKey`, `raw_json` and
-  similar), and anything over 64 KiB. Let a refusal fail the write.
+  response and the log join up. Telemetry keeps an inbound `X-Request-ID` only
+  when it is 1 to 200 visible ASCII characters, and mints a UUID otherwise.
+  Scheduled work passes its own run ID.
+- **Read once, then checked.** The constructor copies its input's own data
+  properties once, then checks the copy. It refuses accessors, `__proto__`
+  and non-plain objects, so what is checked is exactly what is stored. It
+  also refuses:
+  - an unknown field;
+  - control, invisible or bidi characters in IDs, and surrounding whitespace;
+  - bidi controls in the reason (tabs and line breaks are fine);
+  - anything over 64 KiB.
+
+  Let a refusal fail the write.
+- **The detail guard is a backstop, not a personal-data filter.** It refuses
+  a key named like a secret, matched on whole name segments. `token`,
+  `accessToken`, `password`, `apiKey`, `session`, `sessionId`, `jwt`,
+  `bearer`, `authHeader` and `rawJson` are refused, but `tipTokens` is not.
+  Deciding what personal data belongs in an event is still the app's job.
+- **`auditHash(payload)`** digests a large non-money payload for `detail`.
+  It proves the payload was not changed. It does not hide it: a short or
+  guessable payload can be recovered by trying candidates.
 - **Store and export with `canonicalAuditJson`.** Keys are sorted and there is
   no whitespace, so equal events give equal strings. Read stored or exported
-  events back through `readAuditEvent`, which applies the same checks and
-  refuses another shape version.
+  events back through `readAuditEvent`. It applies the same checks, requires
+  every part, and refuses another shape version.
 
 ## Events
 
@@ -416,7 +444,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 86 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 108 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

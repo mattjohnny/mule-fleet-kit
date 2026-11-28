@@ -1,91 +1,133 @@
 // The fleet audit event: one shared shape for the record day-one standard 34
 // asks every write to a pay, hours, tip, cash or deposit figure to keep — who,
-// when, action, subject, before and after (or a hash), and a correlation ID.
+// when, action, subject, before and after, and a correlation ID.
 //
-// This module is the SHAPE and nothing else (ADR 0001, docs/adr). It builds and
-// checks a value. It does not store it, number it, chain it, put it in a
+// This module is the SHAPE and nothing else (fleet-docs ADR 0002). It builds
+// and checks a value. It does not store it, number it, chain it, put it in a
 // transaction, keep it, export it or backfill it: each app does those, because
 // they depend on the app's database, its retention decisions and who may read
 // its figures. The constructor is pure — it reads no clock, mints no ID and
 // touches no I/O — so an app can call it inside its own transaction, right
 // beside the write it describes, and the two commit or roll back together.
 //
+// Matt's decisions on mule-workspace#880 (2026-11-28) shape what follows:
+// before and after are always the real figures ("always real figures"; no
+// hash or row reference stands in for one), and every figure is whole cents
+// ("whole cents": a safe integer, or an exact decimal string beyond 2^53).
+//
+// The input is read ONCE: the constructor first takes a snapshot of its own
+// data properties (refusing accessors, inherited keys and `__proto__`), then
+// checks the snapshot and freezes it. What is checked is exactly what is
+// stored, exported and hashed.
+//
 // Refusals throw TypeError (wrong type) or RangeError (right type, bad value).
 // An app should let a refusal fail the write: a money change that cannot say
 // what it changed must not land silently.
 import crypto from "node:crypto";
-import { requestId } from "./telemetry.js";
+import { isWellFormedRequestId, requestId } from "./telemetry.js";
 /** The version of this shape. A stored event names it; a reader refuses any other. */
 export const AUDIT_EVENT_SHAPE = "mule.audit-event/1";
 const MAX_EVENT_BYTES = 64 * 1024;
 const MAX_ID = 200;
 const MAX_REASON = 2000;
 const MAX_DEPTH = 32;
-// Lower-case tokens: `salary_override.set`, `manager_salary`, `burlington`.
+const MIN_TIME = 0; // 1970-01-01T00:00:00.000Z
+const MAX_TIME = Date.UTC(9999, 11, 31, 23, 59, 59, 999); // the last four-digit year
+// Lower-case tokens: `salary_override.set`, `manager_salary`.
 const TOKEN = /^[a-z][a-z0-9_.-]{0,99}$/;
-// The correlation ID is a request header up to 200 characters; keep it to
-// visible ASCII so it cannot carry whitespace or control characters into a log
-// line or an export.
-const CORRELATION = /^[\x21-\x7e]{1,200}$/;
-const DIGEST = /^[0-9a-f]{64}$/;
-// Any C0 control character or DEL. Reason text alone may carry a newline or tab.
-const CONTROL = /[\x00-\x1f\x7f]/;
-const REASON_CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/;
-// Same guard as Daily Close's audit detail: the audit row must never become the
-// place a secret, a session or a raw provider payload is retained.
-const FORBIDDEN_DETAIL_KEY = /(^|_|-)(token|secret|password|credential|cookie|authorization|apikey|api_key|normalized_json|raw_json|object_key|object_ref)($|_|-)/i;
-const SECRET_CAMEL_KEY = /(token|secret|password|credential|cookie|authorization|apikey)/i;
+// Portal location keys: `burlington`, `the-mule-hamilton`.
+const LOCATION = /^[a-z0-9][a-z0-9-]{0,99}$/;
+// Names inside a figure object: `cents`, `count`, `hundredths`.
+const FIGURE_NAME = /^[a-z][A-Za-z0-9_]{0,63}$/;
+// An exact whole number as text: no sign on zero, no leading zeros, ASCII digits.
+const DECIMAL = /^(0|-?[1-9][0-9]{0,39})$/;
+// IDs: no control or format characters (zero-width, bidi, BOM), no line or
+// paragraph separators. Leading and trailing whitespace is refused separately.
+const ID_FORBIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+// Reason text may carry tab, line feed and carriage return; nothing else below
+// U+0020, nor DEL and the C1 controls.
+const REASON_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+// Bidi embedding, override and isolate controls can make "0001" read as "1000".
+const REASON_BIDI = /[‪-‮⁦-⁩]/;
+// A backstop, not a personal-data filter: a detail key named like a secret is
+// refused, matched on whole name segments so `tipTokens` is not.
+const SECRET_SEGMENTS = new Set([
+    "token", "secret", "password", "passwd", "credential", "credentials", "cookie",
+    "authorization", "session", "jwt", "bearer", "apikey",
+]);
+const SECRET_PAIRS = new Set([
+    "api key", "auth header", "raw json", "normalized json", "object key", "object ref",
+    "session id", "access key", "private key",
+]);
 const INPUT_KEYS = ["at", "actor", "action", "subject", "before", "after", "correlationId", "reason", "detail"];
 const EVENT_KEYS = ["shape", "occurredAt", "actor", "action", "subject", "before", "after", "correlationId", "reason", "detail"];
+const SUBJECT_KEYS = ["kind", "id", "location"];
 // --- the constructor ---------------------------------------------------------
 /**
  * Build a fleet audit event. Pure: the same input always gives the same,
  * deep-frozen event, which shares no objects with the input.
  */
 export function createAuditEvent(input) {
-    const record = plainObject(input, "createAuditEvent takes an object");
-    onlyKeys(record, INPUT_KEYS, "createAuditEvent");
-    const at = record.at;
-    if (!(at instanceof Date))
-        throw new TypeError("An audit event needs its time as a Date");
-    if (!Number.isFinite(at.getTime()))
-        throw new RangeError("An audit event needs a valid time");
-    return build(record, at.toISOString());
+    const fields = topLevel(input, "createAuditEvent", INPUT_KEYS);
+    const occurredAt = isoTime(fields.get("at"));
+    return build(snapshotParts(fields), occurredAt, "create");
 }
 /**
  * Check an event read back from storage or an export file, and return it in
- * the constructor's exact form. Refuses another shape version, a missing or
- * extra part, and a time the constructor would not have written.
+ * the constructor's exact form. Every part must be present: a reader never
+ * fills one in. Refuses another shape version, an extra part, and a time the
+ * constructor would not have written.
  */
 export function readAuditEvent(raw) {
-    const record = plainObject(raw, "readAuditEvent takes a parsed event object");
-    onlyKeys(record, EVENT_KEYS, "readAuditEvent");
-    if (record.shape !== AUDIT_EVENT_SHAPE) {
+    const fields = topLevel(raw, "readAuditEvent", EVENT_KEYS);
+    for (const key of EVENT_KEYS) {
+        if (!fields.has(key))
+            throw new RangeError(`A stored audit event is missing ${key}`);
+    }
+    if (fields.get("shape") !== AUDIT_EVENT_SHAPE) {
         throw new RangeError(`An audit event must have shape ${AUDIT_EVENT_SHAPE}`);
     }
-    const occurredAt = record.occurredAt;
+    const occurredAt = fields.get("occurredAt");
     if (typeof occurredAt !== "string" || !isCanonicalInstant(occurredAt)) {
-        throw new RangeError("A stored audit event needs its time in canonical ISO form");
+        throw new RangeError("A stored audit event needs its time in canonical ISO form, years 1970 to 9999");
     }
-    return build(record, occurredAt);
+    return build(snapshotParts(fields), occurredAt, "read");
 }
-function build(record, occurredAt) {
-    const actor = actorOf(record.actor);
-    const action = token(record.action, "action");
-    const subject = subjectOf(record.subject);
-    const before = stateOf(record.before, "before");
-    const after = stateOf(record.after, "after");
+const PARTS = [
+    ["actor", "An audit event's actor"],
+    ["action", "An audit event's action"],
+    ["subject", "An audit event's subject"],
+    ["before", "An audit event's before"],
+    ["after", "An audit event's after"],
+    ["correlationId", "An audit event's correlation ID"],
+    ["reason", "An audit event's reason"],
+    ["detail", "An audit event's detail"],
+];
+function snapshotParts(fields) {
+    const budget = { left: MAX_EVENT_BYTES };
+    const parts = {};
+    for (const [key, where] of PARTS) {
+        parts[key] = fields.has(key) ? snapshot(fields.get(key), where, 0, budget) : undefined;
+    }
+    return parts;
+}
+function build(parts, occurredAt, mode) {
+    const actor = actorOf(parts.actor);
+    const action = token(parts.action, "action");
+    const subject = subjectOf(parts.subject, mode);
+    const before = stateOf(parts.before, "before");
+    const after = stateOf(parts.after, "after");
     if (before.kind === "none" && after.kind === "none") {
         throw new RangeError("An audit event must record the figure before or after the change");
     }
-    const correlationId = record.correlationId;
+    const correlationId = parts.correlationId;
     if (typeof correlationId !== "string")
         throw new TypeError("An audit event needs a correlation ID");
-    if (!CORRELATION.test(correlationId)) {
+    if (!isWellFormedRequestId(correlationId)) {
         throw new RangeError("An audit event's correlation ID must be 1 to 200 visible ASCII characters");
     }
-    const reason = reasonOf(record.reason);
-    const detail = detailOf(record.detail);
+    const reason = reasonOf(parts.reason);
+    const detail = detailOf(parts.detail, mode);
     const event = deepFreeze({
         shape: AUDIT_EVENT_SHAPE,
         occurredAt,
@@ -103,68 +145,114 @@ function build(record, occurredAt) {
     }
     return event;
 }
-// --- the four states ---------------------------------------------------------
-/** The figure itself. `auditValue(null)` is a missing figure, not an absent one. */
+// --- the time ----------------------------------------------------------------
+function isoTime(at) {
+    let ms;
+    try {
+        // The built-in, not the caller's: a Date whose getTime or toISOString was
+        // replaced still records its own time, and a non-Date is refused.
+        ms = Date.prototype.getTime.call(at);
+    }
+    catch {
+        throw new TypeError("An audit event needs its time as a Date");
+    }
+    if (!(ms >= MIN_TIME && ms <= MAX_TIME)) {
+        throw new RangeError("An audit event needs a valid time, years 1970 to 9999");
+    }
+    return Date.prototype.toISOString.call(new Date(ms));
+}
+function isCanonicalInstant(value) {
+    const ms = Date.parse(value);
+    return ms >= MIN_TIME && ms <= MAX_TIME && Date.prototype.toISOString.call(new Date(ms)) === value;
+}
+// --- the two states ----------------------------------------------------------
+/** The real figure. `auditValue(null)` is a missing figure, not an absent one. */
 export function auditValue(value) {
-    return deepFreeze({ kind: "value", value: jsonCopy(value, "value", 0) });
-}
-/** A SHA-256 digest of the value's canonical JSON, for a figure the event should not repeat. */
-export function auditHash(value) {
-    const copy = jsonCopy(value, "value", 0);
-    const digest = crypto.createHash("sha256").update(canonicalJson(copy), "utf8").digest("hex");
-    return Object.freeze({ kind: "hash", algorithm: "sha256", digest });
-}
-/** A reference to an immutable row the app keeps at least as long as the event. */
-export function auditRef(ref) {
-    return Object.freeze({ kind: "ref", ref: text(ref, "ref", "A reference") });
+    const copy = snapshot(value, "An audit figure", 0, { left: MAX_EVENT_BYTES });
+    return deepFreeze({ kind: "value", value: figureOf(copy, "An audit figure") });
 }
 /** Nothing on this side: before a create, or after a removal. */
 export const AUDIT_NONE = Object.freeze({ kind: "none" });
 function stateOf(raw, side) {
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-        throw new TypeError(`An audit event's ${side} must be a state from auditValue, auditHash, auditRef or AUDIT_NONE`);
+    const where = `An audit event's ${side}`;
+    if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new TypeError(`${where} must be a state from auditValue or AUDIT_NONE`);
     }
     const state = raw;
-    switch (state.kind) {
+    switch (own(state, "kind")) {
         case "value":
-            onlyKeys(state, ["kind", "value"], side);
+            onlyKeys(state, ["kind", "value"], where);
             if (!Object.hasOwn(state, "value"))
-                throw new TypeError(`An audit event's ${side} value is missing`);
-            return { kind: "value", value: jsonCopy(state.value, side, 0) };
-        case "hash":
-            onlyKeys(state, ["kind", "algorithm", "digest"], side);
-            if (state.algorithm !== "sha256" || typeof state.digest !== "string" || !DIGEST.test(state.digest)) {
-                throw new RangeError(`An audit event's ${side} hash must be a lower-case SHA-256 hex digest`);
-            }
-            return { kind: "hash", algorithm: "sha256", digest: state.digest };
-        case "ref":
-            onlyKeys(state, ["kind", "ref"], side);
-            return { kind: "ref", ref: text(state.ref, side, `An audit event's ${side} reference`) };
+                throw new TypeError(`${where} value is missing`);
+            return { kind: "value", value: figureOf(state.value, where) };
         case "none":
-            onlyKeys(state, ["kind"], side);
+            onlyKeys(state, ["kind"], where);
             return { kind: "none" };
         default:
-            throw new RangeError(`An audit event's ${side} has an unknown kind`);
+            throw new RangeError(`${where} must be value or none; a hash or row reference never stands in for a figure`);
     }
+}
+function figureOf(raw, where) {
+    if (isFigureNumber(raw))
+        return raw;
+    if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+        const names = Object.keys(raw);
+        if (names.length === 0)
+            throw new RangeError(`${where} figure object must name at least one figure`);
+        for (const name of names) {
+            if (!FIGURE_NAME.test(name)) {
+                throw new RangeError(`${where} figure name ${JSON.stringify(name)} is not a lower-camel name`);
+            }
+            if (!isFigureNumber(raw[name])) {
+                throw new RangeError(`${where} figure ${name} must be whole cents (a safe integer), an exact decimal string or null`);
+            }
+        }
+        return raw;
+    }
+    throw new RangeError(`${where} figure must be whole cents (a safe integer), an exact decimal string, null, or an object of those`);
+}
+function isFigureNumber(value) {
+    if (value === null)
+        return true;
+    if (typeof value === "number")
+        return Number.isSafeInteger(value) && !Object.is(value, -0);
+    if (typeof value === "string")
+        return DECIMAL.test(value);
+    return false;
 }
 // --- the parts ---------------------------------------------------------------
 function actorOf(raw) {
     const actor = plainObject(raw, "An audit event needs an actor object");
-    onlyKeys(actor, ["kind", "id"], "actor");
-    const kind = actor.kind;
+    onlyKeys(actor, ["kind", "id"], "An audit event's actor");
+    const kind = own(actor, "kind");
     if (kind !== "person" && kind !== "system") {
         throw new RangeError("An audit event's actor must be a person or system");
     }
-    return { kind, id: text(actor.id, "actor", "An audit event's actor ID") };
+    return { kind, id: text(own(actor, "id"), "An audit event's actor ID") };
 }
-function subjectOf(raw) {
+function subjectOf(raw, mode) {
     const subject = plainObject(raw, "An audit event needs a subject object");
-    onlyKeys(subject, ["kind", "id", "location"], "subject");
-    const location = subject.location;
+    onlyKeys(subject, SUBJECT_KEYS, "An audit event's subject");
+    if (mode === "read") {
+        for (const key of SUBJECT_KEYS) {
+            if (!Object.hasOwn(subject, key))
+                throw new RangeError(`A stored audit event's subject is missing ${key}`);
+        }
+    }
+    const location = own(subject, "location");
+    let locationKey = null;
+    if (location !== undefined && location !== null) {
+        if (typeof location !== "string")
+            throw new TypeError("An audit event's location must be text");
+        if (!LOCATION.test(location)) {
+            throw new RangeError("An audit event's location must be a Portal location key (lower-case letters, digits, hyphens)");
+        }
+        locationKey = location;
+    }
     return {
-        kind: token(subject.kind, "subject kind"),
-        id: text(subject.id, "subject", "An audit event's subject ID"),
-        location: location === undefined || location === null ? null : token(location, "location"),
+        kind: token(own(subject, "kind"), "subject kind"),
+        id: text(own(subject, "id"), "An audit event's subject ID"),
+        location: locationKey,
     };
 }
 function reasonOf(raw) {
@@ -172,21 +260,26 @@ function reasonOf(raw) {
         return null;
     if (typeof raw !== "string")
         throw new TypeError("An audit event's reason must be text");
-    if (raw.length > MAX_REASON || REASON_CONTROL.test(raw)) {
-        throw new RangeError(`An audit event's reason must be at most ${MAX_REASON} characters of text`);
+    if (raw.length > MAX_REASON)
+        throw new RangeError(`An audit event's reason must be at most ${MAX_REASON} characters`);
+    if (REASON_CONTROL.test(raw)) {
+        throw new RangeError("An audit event's reason must not contain control characters other than tabs and line breaks");
+    }
+    if (REASON_BIDI.test(raw)) {
+        throw new RangeError("An audit event's reason must not contain text-direction controls");
     }
     return raw;
 }
-function detailOf(raw) {
-    if (raw === undefined)
+function detailOf(raw, mode) {
+    if (raw === undefined && mode === "create")
         return {};
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) {
         throw new TypeError("An audit event's detail must be an object");
     }
     const leak = leakingKey(raw, []);
     if (leak)
         throw new RangeError(`An audit event's detail must not carry ${leak}`);
-    return jsonCopy(raw, "detail", 0);
+    return raw;
 }
 function leakingKey(value, path) {
     if (Array.isArray(value)) {
@@ -199,7 +292,7 @@ function leakingKey(value, path) {
     }
     if (value !== null && typeof value === "object") {
         for (const [key, item] of Object.entries(value)) {
-            if (FORBIDDEN_DETAIL_KEY.test(key) || SECRET_CAMEL_KEY.test(key))
+            if (namedLikeASecret(key))
                 return [...path, key].join(".");
             const found = leakingKey(item, [...path, key]);
             if (found)
@@ -207,6 +300,15 @@ function leakingKey(value, path) {
         }
     }
     return null;
+}
+function namedLikeASecret(key) {
+    const segments = key
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+        .split(/[^A-Za-z0-9]+/)
+        .filter(Boolean)
+        .map((segment) => segment.toLowerCase());
+    return segments.some((segment, index) => SECRET_SEGMENTS.has(segment) || (index > 0 && SECRET_PAIRS.has(`${segments[index - 1]} ${segment}`)));
 }
 function token(raw, name) {
     if (typeof raw !== "string")
@@ -216,13 +318,25 @@ function token(raw, name) {
     }
     return raw;
 }
-function text(raw, name, label) {
+function text(raw, label) {
     if (typeof raw !== "string")
-        throw new TypeError(`${label} (${name}) must be text`);
-    if (!raw.trim() || raw.length > MAX_ID || CONTROL.test(raw)) {
-        throw new RangeError(`${label} (${name}) must be 1 to ${MAX_ID} characters with no control characters`);
+        throw new TypeError(`${label} must be text`);
+    if (!raw || raw.length > MAX_ID || raw !== raw.trim() || ID_FORBIDDEN.test(raw)) {
+        throw new RangeError(`${label} must be 1 to ${MAX_ID} characters, with no surrounding space and no control or invisible characters`);
     }
     return raw;
+}
+// --- hashing -----------------------------------------------------------------
+/**
+ * A SHA-256 digest of a payload's canonical JSON, for putting a large
+ * non-money payload in `detail` without repeating it. A digest proves the
+ * payload was not changed; it does not hide it — a short or guessable payload
+ * can be recovered by trying candidates. Never use it for a figure.
+ */
+export function auditHash(value) {
+    const copy = snapshot(value, "An audit hash payload", 0, { left: Number.POSITIVE_INFINITY });
+    const digest = crypto.createHash("sha256").update(canonicalJson(copy), "utf8").digest("hex");
+    return Object.freeze({ algorithm: "sha256", digest });
 }
 // --- JSON --------------------------------------------------------------------
 /**
@@ -242,38 +356,66 @@ function canonicalJson(value) {
         .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`);
     return `{${entries.join(",")}}`;
 }
-// A cycle is refused by the depth limit: it never reaches the bottom.
-function jsonCopy(value, name, depth) {
+/**
+ * Copy a value into fresh plain JSON, reading only own data properties, once.
+ * Refuses accessors, `__proto__`, holes, class instances and anything JSON
+ * would not give back unchanged. A cycle never reaches the bottom, so the depth
+ * limit refuses it. The budget is a lower bound on the canonical size, so an
+ * oversized input is refused before it is all copied.
+ */
+function snapshot(value, where, depth, budget) {
     if (depth > MAX_DEPTH)
-        throw new RangeError(`An audit event's ${name} is nested too deeply`);
-    if (value === null || typeof value === "boolean" || typeof value === "string")
-        return value;
+        throw new RangeError(`${where} is nested too deeply`);
+    if (value === null || typeof value === "boolean")
+        return spend(budget, 4, value);
+    if (typeof value === "string")
+        return spend(budget, Buffer.byteLength(value, "utf8") + 2, value);
     if (typeof value === "number") {
-        if (!Number.isFinite(value))
-            throw new RangeError(`An audit event's ${name} must hold finite numbers`);
-        return value;
+        if (!Number.isFinite(value) || Object.is(value, -0)) {
+            throw new RangeError(`${where} must hold finite numbers, and not -0`);
+        }
+        return spend(budget, 1, value);
     }
-    if (typeof value !== "object") {
-        throw new TypeError(`An audit event's ${name} must hold only JSON values`);
-    }
+    if (typeof value !== "object")
+        throw new TypeError(`${where} must hold only JSON values`);
+    spend(budget, 2, null);
     if (Array.isArray(value)) {
         const items = [];
-        for (let index = 0; index < value.length; index += 1) {
-            if (!Object.hasOwn(value, index))
-                throw new TypeError(`An audit event's ${name} must not have holes`);
-            items.push(jsonCopy(value[index], name, depth + 1));
+        const length = value.length;
+        for (let index = 0; index < length; index += 1) {
+            items.push(snapshot(ownData(value, String(index), where, true), where, depth + 1, budget));
         }
         return items;
     }
     const proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) {
-        throw new TypeError(`An audit event's ${name} must hold only plain objects`);
+        throw new TypeError(`${where} must hold only plain objects`);
     }
     const copy = {};
-    for (const [key, item] of Object.entries(value)) {
-        copy[key] = jsonCopy(item, name, depth + 1);
+    for (const key of Object.keys(value)) {
+        if (key === "__proto__")
+            throw new RangeError(`${where} must not carry a __proto__ key`);
+        spend(budget, Buffer.byteLength(key, "utf8") + 3, null);
+        copy[key] = snapshot(ownData(value, key, where, false), where, depth + 1, budget);
     }
     return copy;
+}
+function ownData(record, key, where, required) {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key);
+    if (!descriptor) {
+        if (required)
+            throw new TypeError(`${where} must not have holes`);
+        return undefined;
+    }
+    if (!("value" in descriptor))
+        throw new TypeError(`${where} must not have an accessor property (${key})`);
+    return descriptor.value;
+}
+function spend(budget, bytes, value) {
+    budget.left -= bytes;
+    if (budget.left < 0)
+        throw new RangeError("An audit event must serialize within 64 KiB");
+    return value;
 }
 function deepFreeze(value) {
     if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
@@ -284,8 +426,27 @@ function deepFreeze(value) {
     return value;
 }
 // --- helpers -----------------------------------------------------------------
+/** The top level's own data properties, read once. */
+function topLevel(raw, where, allowed) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new TypeError(`${where} takes an event object`);
+    }
+    const fields = new Map();
+    for (const key of Object.keys(raw)) {
+        if (key === "__proto__")
+            throw new RangeError(`${where} must not carry a __proto__ key`);
+        if (!allowed.includes(key))
+            throw new RangeError(`${where} does not take ${key}`);
+        fields.set(key, ownData(raw, key, where, false));
+    }
+    return fields;
+}
+/** An own property only: a polluted Object.prototype must never supply a part. */
+function own(record, key) {
+    return Object.hasOwn(record, key) ? record[key] : undefined;
+}
 function plainObject(raw, message) {
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+    if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw))
         throw new TypeError(message);
     return raw;
 }
@@ -294,10 +455,6 @@ function onlyKeys(record, allowed, where) {
         if (!allowed.includes(key))
             throw new RangeError(`${where} does not take ${key}`);
     }
-}
-function isCanonicalInstant(value) {
-    const ms = Date.parse(value);
-    return Number.isFinite(ms) && new Date(ms).toISOString() === value;
 }
 // --- correlation -------------------------------------------------------------
 /**

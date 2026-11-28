@@ -25,7 +25,16 @@ export declare function logEvent(level: LogLevel, event: string, fields?: Record
  * can be joined to its `http_request` line.
  */
 export declare function requestId(res: Response): string | undefined;
-/** Ensure request-scoped middleware shares one response-local correlation id. */
+export declare function isWellFormedRequestId(value: unknown): value is string;
+/**
+ * Ensure request-scoped middleware shares one response-local correlation id.
+ *
+ * An inbound `X-Request-ID` is kept only when it is well formed; anything else
+ * (a space, an accent, more than 200 characters) is replaced by a minted UUID,
+ * so the log line, the response header and any audit event always carry the
+ * same ID (Matt, "Keep valid", mule-workspace#880, 2026-11-28). Until 0.6.0 a
+ * malformed header was kept, cut to 200 characters.
+ */
 export declare function ensureRequestId(req: Request, res: Response): string;
 /** Replace secret-looking path segments with `:id`. */
 export declare function redactPath(path: string): string;

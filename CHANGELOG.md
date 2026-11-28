@@ -1,39 +1,63 @@
 # Changelog
 
-## 0.6.0 — prepared 2026-11-28, not yet tagged
+## 0.6.0 — 2026-11-28
 
 A minor release adding the fleet audit-event shape (fleet-kit-to-standard
-ticket 21, mule-workspace#880, [ADR 0001](docs/adr/0001-audit-event-shape-not-storage.md)).
+ticket 21, mule-workspace#880, [fleet-docs ADR 0002](https://github.com/mattjohnny/mule-fleet-docs/blob/main/docs/adr/0002-audit-event-shape-not-storage.md)).
 Day-one standard 34 asks every write to a pay, hours, tip, cash or deposit
-figure to record one. No existing export changes, and no app has to adopt it.
-Period Report is the first adopter, under its Pass 4 finding SEC-06.
+figure to record one. Period Report adopts it first, under its Pass 4
+finding SEC-06.
 
-- `createAuditEvent(input)`: a pure constructor for who, when, action, subject,
-  before, after and the correlation ID, plus an optional reason and detail. It
-  validates every part and returns a deep-frozen copy that shares nothing with
-  its input. It reads no clock and has no storage, chain, ordering,
-  transaction or backfill.
-- `auditValue`, `auditHash`, `auditRef` and `AUDIT_NONE`: the four states one
-  side of a change can take. `auditValue(null)` is a missing figure, not an
-  absent one. An event with nothing on either side is refused.
-- `canonicalAuditJson(event)`: the one serialization for storage, export and
-  hashing, with keys sorted and no whitespace.
+**Adopt when needed** (Matt, 2026-11-28). v0.6.0 is the current release, but
+the `roster.md` floor stays at v0.5.0, so this tag does not start the
+one-week upgrade clock of standard #18 for every app. An app pins v0.6.0
+when it adopts the audit shape: Period Report now, then Daily Close, Labour
+Live and the Quarterly.
+
+- `createAuditEvent(input)`: a pure constructor for who, when, action,
+  subject, before, after and the correlation ID, plus an optional reason and
+  detail.
+  - It reads its input once, as a snapshot of own data properties. It refuses
+    accessors, inherited keys and `__proto__`, then checks the snapshot and
+    returns it deep-frozen.
+  - It reads no clock. It has no storage, chain, ordering, transaction or
+    backfill.
+- **Always real figures.** `before` and `after` are `auditValue(figure)` or
+  `AUDIT_NONE`, and `none` may be on one side only (a create or a removal).
+  No hash or row reference stands in for a figure. Row pointers go in
+  `detail` as context.
+- **Whole cents.** A figure is one of three things:
+  - a safe integer;
+  - an exact decimal string, for a whole number beyond 2^53;
+  - `null` for a missing figure, never 0.
+  A value may also be a plain object of named figures (`{ cents, count }`).
+  Fractions, unsafe integers and -0 are refused.
+- `auditHash(payload)`: a SHA-256 digest of a large non-money payload's
+  canonical JSON, for `detail`. It proves integrity, not confidentiality.
+- `canonicalAuditJson(event)`: the one serialization for storage, export
+  and hashing, with keys sorted and no whitespace.
 - `readAuditEvent(raw)`: the same checks on an event read back from storage
-  or an export file. It refuses another shape version, a missing or extra
-  part, and a non-canonical time.
+  or an export file. Every part must be present. It refuses another shape
+  version, an extra part, and a time outside canonical four-digit-year form.
 - `auditCorrelationId(res)`: the request ID `installRequestTelemetry`
   assigned. It refuses when there is none rather than inventing one.
-- 35 new tests, one of them over a real Express request, and 25 new breakages
-  in the mutation gate (86 in all).
+- **Telemetry behaviour change ("Keep valid").** `installRequestTelemetry`
+  and caller attribution now keep an inbound `X-Request-ID` only when it is 1
+  to 200 visible ASCII characters (`isWellFormedRequestId`). Otherwise they
+  mint a UUID, so the log line, the response header and any audit event
+  always carry the same ID. Until 0.6.0 a malformed header was kept, cut to
+  200 characters.
+- 63 new tests, six of them over real Express requests. There are 47 new
+  breakages in the mutation gate, 108 in all.
 
-After review and merge, the `v0.6.0` tag must point at the reviewed merge
-commit containing version 0.6.0 and its committed `dist/`. The `roster.md`
-row and the `standards.md` #15 scope line land in mule-fleet-docs with the tag.
+The [`v0.6.0` tag](https://github.com/mattjohnny/mule-fleet-kit/tree/v0.6.0)
+points to the reviewed merge commit containing version 0.6.0 and its
+committed `dist/`.
 
 ## 0.5.0 — released 2026-11-07
 
 A minor release adding the fleet's first business-calendar module (End of
-Period Reporting ticket 02, ADR 0001). No existing export changes; no app has to
+Period Reporting ticket 02, End of Period Reporting ADR 0001). No existing export changes; no app has to
 adopt it.
 
 - `businessDayOf(instant)`: the 4 a.m. Toronto business day, correct across both

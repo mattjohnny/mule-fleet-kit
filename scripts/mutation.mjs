@@ -163,17 +163,14 @@ const MUTATIONS = [
   {
     name: "an inbound request id is ignored",
     file: "telemetry.ts",
-    from:
-      '  const id =\n    requestId(res) || requestHeader(req, "x-request-id") || crypto.randomUUID();',
-    to: "  const id = requestId(res) || crypto.randomUUID();",
+    from: "    requestId(res) || (isWellFormedRequestId(inbound) ? inbound : undefined) || crypto.randomUUID();",
+    to: "    requestId(res) || crypto.randomUUID();",
   },
   {
     name: "request telemetry replaces an earlier probe correlation id",
     file: "telemetry.ts",
-    from:
-      '  const id =\n    requestId(res) || requestHeader(req, "x-request-id") || crypto.randomUUID();',
-    to:
-      '  const id =\n    requestHeader(req, "x-request-id") || crypto.randomUUID();',
+    from: "    requestId(res) || (isWellFormedRequestId(inbound) ? inbound : undefined) || crypto.randomUUID();",
+    to: "    (isWellFormedRequestId(inbound) ? inbound : undefined) || crypto.randomUUID();",
   },
   {
     name: "one request logs two lines",
@@ -416,8 +413,26 @@ const MUTATIONS = [
   {
     name: "the audit constructor reads the clock instead of the time it is given",
     file: "audit-event.ts",
-    from: "  return build(record, at.toISOString());",
-    to: "  return build(record, new Date().toISOString());",
+    from: "  return Date.prototype.toISOString.call(new Date(ms));",
+    to: "  return new Date().toISOString();",
+  },
+  {
+    name: "the audit time comes from the caller's own getTime",
+    file: "audit-event.ts",
+    from: "    ms = Date.prototype.getTime.call(at);",
+    to: "    ms = (at as Date).getTime();",
+  },
+  {
+    name: "an audit time outside four-digit years is accepted",
+    file: "audit-event.ts",
+    from: "  if (!(ms >= MIN_TIME && ms <= MAX_TIME)) {",
+    to: "  if (!Number.isFinite(ms)) {",
+  },
+  {
+    name: "readAuditEvent accepts a stored time outside four-digit years",
+    file: "audit-event.ts",
+    from: "  return ms >= MIN_TIME && ms <= MAX_TIME && Date.prototype.toISOString.call(new Date(ms)) === value;",
+    to: "  return Date.prototype.toISOString.call(new Date(ms)) === value;",
   },
   {
     name: "an audit actor of any kind is accepted",
@@ -428,14 +443,20 @@ const MUTATIONS = [
   {
     name: "an audit action is not checked",
     file: "audit-event.ts",
-    from: "  const action = token(record.action, \"action\");",
-    to: "  const action = record.action as string;",
+    from: "  const action = token(parts.action, \"action\");",
+    to: "  const action = parts.action as string;",
   },
   {
-    name: "an audit subject location is not checked",
+    name: "an audit location may be upper case or carry dots and underscores (M3)",
     file: "audit-event.ts",
-    from: "    location: location === undefined || location === null ? null : token(location, \"location\"),",
-    to: "    location: (location ?? null) as string | null,",
+    from: "    if (!LOCATION.test(location)) {",
+    to: "    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(location)) {",
+  },
+  {
+    name: "an audit action or subject kind may be upper case (M3)",
+    file: "audit-event.ts",
+    from: "const TOKEN = /^[a-z][a-z0-9_.-]{0,99}$/;",
+    to: "const TOKEN = /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/;",
   },
   {
     name: "an audit event that records no figure on either side is accepted",
@@ -446,32 +467,98 @@ const MUTATIONS = [
   {
     name: "an audit correlation ID of any text is accepted",
     file: "audit-event.ts",
-    from: "  if (!CORRELATION.test(correlationId)) {",
+    from: "  if (!isWellFormedRequestId(correlationId)) {",
     to: "  if (!correlationId) {",
   },
   {
-    name: "audit IDs may carry control characters",
+    name: "audit IDs may carry C1, zero-width, bidi or separator characters",
     file: "audit-event.ts",
-    from: "  if (!raw.trim() || raw.length > MAX_ID || CONTROL.test(raw)) {",
-    to: "  if (!raw.trim() || raw.length > MAX_ID) {",
+    from: "const ID_FORBIDDEN = /[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/u;",
+    to: "const ID_FORBIDDEN = /[\\x00-\\x1f\\x7f]/u;",
   },
   {
-    name: "an all-space audit ID is accepted",
+    name: "audit IDs may start or end with whitespace",
     file: "audit-event.ts",
-    from: "  if (!raw.trim() || raw.length > MAX_ID || CONTROL.test(raw)) {",
-    to: "  if (!raw || raw.length > MAX_ID || CONTROL.test(raw)) {",
+    from: "  if (!raw || raw.length > MAX_ID || raw !== raw.trim() || ID_FORBIDDEN.test(raw)) {",
+    to: "  if (!raw || raw.length > MAX_ID || ID_FORBIDDEN.test(raw)) {",
   },
   {
-    name: "an audit value may hold NaN or Infinity",
+    name: "audit IDs may be twice as long (M2)",
     file: "audit-event.ts",
-    from: "    if (!Number.isFinite(value)) throw new RangeError(`An audit event's ${name} must hold finite numbers`);",
-    to: "    if (false) throw new RangeError(`An audit event's ${name} must hold finite numbers`);",
+    from: "const MAX_ID = 200;",
+    to: "const MAX_ID = 400;",
   },
   {
-    name: "an audit value may hold a Date or class instance",
+    name: "an audit figure may be a fraction or an unsafe integer",
+    file: "audit-event.ts",
+    from: "  if (typeof value === \"number\") return Number.isSafeInteger(value) && !Object.is(value, -0);",
+    to: "  if (typeof value === \"number\") return Number.isFinite(value);",
+  },
+  {
+    name: "an audit figure string may be any number text",
+    file: "audit-event.ts",
+    from: "const DECIMAL = /^(0|-?[1-9][0-9]{0,39})$/;",
+    to: "const DECIMAL = /^-?[0-9.]+$/;",
+  },
+  {
+    name: "audit JSON may carry -0",
+    file: "audit-event.ts",
+    from: "    if (!Number.isFinite(value) || Object.is(value, -0)) {",
+    to: "    if (!Number.isFinite(value)) {",
+  },
+  {
+    name: "a hash stands in for an audit figure",
+    file: "audit-event.ts",
+    from: "    case \"none\":\n      onlyKeys(state, [\"kind\"], where);",
+    to: "    case \"hash\":\n      return state as unknown as AuditState;\n    case \"none\":\n      onlyKeys(state, [\"kind\"], where);",
+  },
+  {
+    name: "named audit figures are not checked",
+    file: "audit-event.ts",
+    from: "      if (!isFigureNumber((raw as Record<string, AuditJson>)[name])) {",
+    to: "      if (false) {",
+  },
+  {
+    name: "an empty audit figure object is accepted",
+    file: "audit-event.ts",
+    from: "    if (names.length === 0) throw new RangeError(",
+    to: "    if (false) throw new RangeError(",
+  },
+  {
+    name: "an audit figure name is not checked",
+    file: "audit-event.ts",
+    from: "      if (!FIGURE_NAME.test(name)) {",
+    to: "      if (false) {",
+  },
+  {
+    name: "audit JSON may hold a Date or class instance",
     file: "audit-event.ts",
     from: "  if (proto !== Object.prototype && proto !== null) {",
     to: "  if (false) {",
+  },
+  {
+    name: "the audit snapshot reads through getters",
+    file: "audit-event.ts",
+    from: "  if (!(\"value\" in descriptor)) throw new TypeError(`${where} must not have an accessor property (${key})`);\n  return descriptor.value;",
+    to: "  return (record as Record<string, unknown>)[key];",
+  },
+  {
+    name: "the audit snapshot accepts a __proto__ key",
+    file: "audit-event.ts",
+    from: "    if (key === \"__proto__\") throw new RangeError(`${where} must not carry a __proto__ key`);\n    spend(",
+    to: "    spend(",
+  },
+  {
+    name: "a part may come from a polluted Object.prototype",
+    file: "audit-event.ts",
+    from: "  return Object.hasOwn(record, key) ? record[key] : undefined;",
+    to: "  return record[key];",
+  },
+  {
+    name: "audit JSON nesting is unbounded",
+    file: "audit-event.ts",
+    from: "  if (depth > MAX_DEPTH) throw new RangeError(`${where} is nested too deeply`);\n",
+    to: "",
   },
   {
     name: "audit detail may carry a secret-named key",
@@ -482,14 +569,32 @@ const MUTATIONS = [
   {
     name: "the audit detail leak guard does not look inside nested objects",
     file: "audit-event.ts",
-    from: "      const found = leakingKey(item, [...path, key]);",
+    from: "      const found = leakingKey(item as AuditJson, [...path, key]);",
     to: "      const found = null;",
   },
   {
-    name: "an audit input or stored event may carry an unknown field",
+    name: "the audit detail guard matches secret words inside other words (tipTokens)",
     file: "audit-event.ts",
-    from: "    if (!allowed.includes(key)) throw new RangeError(",
-    to: "    if (false) throw new RangeError(",
+    from: "    SECRET_SEGMENTS.has(segment) ||",
+    to: "    [...SECRET_SEGMENTS].some((word) => segment.includes(word)) ||",
+  },
+  {
+    name: "the audit detail guard ignores two-word secret names",
+    file: "audit-event.ts",
+    from: "(index > 0 && SECRET_PAIRS.has(`${segments[index - 1]} ${segment}`))",
+    to: "false",
+  },
+  {
+    name: "the audit detail guard does not split camelCase",
+    file: "audit-event.ts",
+    from: "    .replace(/([a-z0-9])([A-Z])/g, \"$1 $2\")\n",
+    to: "",
+  },
+  {
+    name: "an audit input may carry an unknown field",
+    file: "audit-event.ts",
+    from: "__proto__ key`);\n    if (!allowed.includes(key)) throw new RangeError(`${where} does not take ${key}`);",
+    to: "__proto__ key`);",
   },
   {
     name: "the audit event is not frozen",
@@ -498,16 +603,10 @@ const MUTATIONS = [
     to: "  }\n  return value;",
   },
   {
-    name: "the audit event shares the caller's detail object",
+    name: "the audit snapshot shares the caller's objects",
     file: "audit-event.ts",
-    from: "  return jsonCopy(raw, \"detail\", 0) as { readonly [key: string]: AuditJson };",
-    to: "  return raw as { readonly [key: string]: AuditJson };",
-  },
-  {
-    name: "the audit event shares the caller's figure",
-    file: "audit-event.ts",
-    from: "      return { kind: \"value\", value: jsonCopy(state.value, side, 0) };",
-    to: "      return { kind: \"value\", value: state.value as AuditJson };",
+    from: "  return copy;\n}\n\nfunction ownData",
+    to: "  return value as AuditJson;\n}\n\nfunction ownData",
   },
   {
     name: "canonical audit JSON keeps keys in insertion order",
@@ -518,26 +617,32 @@ const MUTATIONS = [
   {
     name: "auditHash digests plain JSON, so key order changes the hash",
     file: "audit-event.ts",
-    from: "  const digest = crypto.createHash(\"sha256\").update(canonicalJson(copy), \"utf8\").digest(\"hex\");",
-    to: "  const digest = crypto.createHash(\"sha256\").update(JSON.stringify(copy), \"utf8\").digest(\"hex\");",
+    from: ".update(canonicalJson(copy), \"utf8\")",
+    to: ".update(JSON.stringify(copy), \"utf8\")",
   },
   {
     name: "readAuditEvent accepts another shape version",
     file: "audit-event.ts",
-    from: "  if (record.shape !== AUDIT_EVENT_SHAPE) {",
+    from: "  if (fields.get(\"shape\") !== AUDIT_EVENT_SHAPE) {",
     to: "  if (false) {",
+  },
+  {
+    name: "readAuditEvent fills in a missing part",
+    file: "audit-event.ts",
+    from: "    if (!fields.has(key)) throw new RangeError(`A stored audit event is missing ${key}`);\n",
+    to: "",
+  },
+  {
+    name: "readAuditEvent fills in a missing subject part",
+    file: "audit-event.ts",
+    from: "      if (!Object.hasOwn(subject, key)) throw new RangeError(",
+    to: "      if (false) throw new RangeError(",
   },
   {
     name: "readAuditEvent accepts a non-canonical time",
     file: "audit-event.ts",
     from: "  if (typeof occurredAt !== \"string\" || !isCanonicalInstant(occurredAt)) {",
     to: "  if (typeof occurredAt !== \"string\") {",
-  },
-  {
-    name: "an audit hash digest of any text is accepted",
-    file: "audit-event.ts",
-    from: "      if (state.algorithm !== \"sha256\" || typeof state.digest !== \"string\" || !DIGEST.test(state.digest)) {",
-    to: "      if (state.algorithm !== \"sha256\" || typeof state.digest !== \"string\") {",
   },
   {
     name: "auditCorrelationId invents an ID when the request has none",
@@ -548,8 +653,26 @@ const MUTATIONS = [
   {
     name: "an audit reason of any length is accepted",
     file: "audit-event.ts",
-    from: "  if (raw.length > MAX_REASON || REASON_CONTROL.test(raw)) {",
-    to: "  if (REASON_CONTROL.test(raw)) {",
+    from: "  if (raw.length > MAX_REASON) throw new RangeError(",
+    to: "  if (false) throw new RangeError(",
+  },
+  {
+    name: "the audit reason control check is narrowed (M5)",
+    file: "audit-event.ts",
+    from: "const REASON_CONTROL = /[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]/;",
+    to: "const REASON_CONTROL = /[\\u0000-\\u0008\\u000e-\\u001f]/;",
+  },
+  {
+    name: "the audit reason refuses a carriage return",
+    file: "audit-event.ts",
+    from: "const REASON_CONTROL = /[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u009f]/;",
+    to: "const REASON_CONTROL = /[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f]/;",
+  },
+  {
+    name: "the audit reason accepts bidi controls",
+    file: "audit-event.ts",
+    from: "  if (REASON_BIDI.test(raw)) {",
+    to: "  if (false) {",
   },
   {
     name: "an audit event of any size is accepted",
@@ -562,6 +685,12 @@ const MUTATIONS = [
     file: "audit-event.ts",
     from: "  if (raw === undefined || raw === null) return null;",
     to: "  if (raw === undefined || raw === null) return \"\";",
+  },
+  {
+    name: "telemetry keeps a malformed inbound X-Request-ID",
+    file: "telemetry.ts",
+    from: "    requestId(res) || (isWellFormedRequestId(inbound) ? inbound : undefined) || crypto.randomUUID();",
+    to: "    requestId(res) || inbound || crypto.randomUUID();",
   },
 ];
 

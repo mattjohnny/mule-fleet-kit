@@ -155,10 +155,30 @@ export function requestId(res: Response): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** Ensure request-scoped middleware shares one response-local correlation id. */
+/**
+ * A request ID the fleet accepts: 1 to 200 visible ASCII characters. Audit
+ * events record it as their correlation ID, so it may not carry whitespace,
+ * control characters or non-ASCII text into a log line or an export.
+ */
+const WELL_FORMED_REQUEST_ID = /^[\x21-\x7e]{1,200}$/;
+
+export function isWellFormedRequestId(value: unknown): value is string {
+  return typeof value === "string" && WELL_FORMED_REQUEST_ID.test(value);
+}
+
+/**
+ * Ensure request-scoped middleware shares one response-local correlation id.
+ *
+ * An inbound `X-Request-ID` is kept only when it is well formed; anything else
+ * (a space, an accent, more than 200 characters) is replaced by a minted UUID,
+ * so the log line, the response header and any audit event always carry the
+ * same ID (Matt, "Keep valid", mule-workspace#880, 2026-11-28). Until 0.6.0 a
+ * malformed header was kept, cut to 200 characters.
+ */
 export function ensureRequestId(req: Request, res: Response): string {
+  const inbound = req.get("x-request-id");
   const id =
-    requestId(res) || requestHeader(req, "x-request-id") || crypto.randomUUID();
+    requestId(res) || (isWellFormedRequestId(inbound) ? inbound : undefined) || crypto.randomUUID();
   res.setHeader("X-Request-ID", id);
   res.locals.requestId = id;
   return id;

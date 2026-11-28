@@ -25,7 +25,31 @@ export declare function logEvent(level: LogLevel, event: string, fields?: Record
  * can be joined to its `http_request` line.
  */
 export declare function requestId(res: Response): string | undefined;
-/** Ensure request-scoped middleware shares one response-local correlation id. */
+/** The ID chosen for this response by caller attribution or request telemetry. */
+export declare function retainedRequestId(res: unknown): string | undefined;
+/** The ID request telemetry itself chose or confirmed for this response, if it has run. */
+export declare function telemetryRequestId(res: unknown): string | undefined;
+export declare function isWellFormedRequestId(value: unknown): value is string;
+/**
+ * Ensure request-scoped middleware shares one response-local correlation id.
+ *
+ * An inbound `X-Request-ID` is kept only when it is well formed; anything else
+ * (a space, an accent, more than 200 characters) is replaced by a minted UUID,
+ * so the log line, the response header and any audit event always carry the
+ * same ID (Matt, "Keep valid", mule-workspace#880, 2026-11-28). Until 0.6.0 a
+ * malformed header was kept, cut to 200 characters.
+ *
+ * An ID already on `res.locals.requestId` wins over the header, because a
+ * server put it there (Period Report's `installTrustedRequestId` issues one, so
+ * a caller cannot choose the ID its money writes are recorded under). It is
+ * held to the same rule: a malformed pre-set ID is replaced by a minted UUID.
+ *
+ * The first ID chosen for a response is kept for that response. A second call
+ * (caller attribution, then request telemetry, or telemetry installed twice)
+ * returns it again, or throws if `res.locals.requestId` has since been changed
+ * to a different ID, so a misordered trusted-ID middleware is caught rather
+ * than overwritten.
+ */
 export declare function ensureRequestId(req: Request, res: Response): string;
 /** Replace secret-looking path segments with `:id`. */
 export declare function redactPath(path: string): string;
@@ -56,9 +80,12 @@ export interface RequestTelemetryOptions {
  * payload never reaches anything registered later, and that 413 is exactly the
  * one worth seeing.
  *
- * An inbound `X-Request-ID` is honoured so a chain of calls shares one id. It is
- * length-capped and never parsed, so a hostile value is a nuisance at worst, but
- * it does mean the id is caller-controlled and not proof of anything.
+ * An inbound `X-Request-ID` is honoured so a chain of calls shares one id, but
+ * only when it is 1 to 200 visible ASCII characters (`isWellFormedRequestId`);
+ * otherwise a UUID is minted. A well-formed inbound id is still chosen by the
+ * caller and proves nothing, and an audit event records it permanently: an app
+ * that writes money should set a server-issued id on `res.locals.requestId`
+ * before this middleware, which then keeps it.
  *
  * Logged paths are passed through `redactPath`, so a capability token sitting in
  * a path segment does not reach the log source.

@@ -136,12 +136,76 @@ export function logEvent(level, event, fields = {}) {
  * can be joined to its `http_request` line.
  */
 export function requestId(res) {
+    const kept = retainedRequestId(res);
+    if (kept !== undefined)
+        return kept;
     const value = res.locals?.requestId;
     return typeof value === "string" ? value : undefined;
 }
-/** Ensure request-scoped middleware shares one response-local correlation id. */
+// The ID ensureRequestId first chose for each response. Middleware may later
+// replace `res.locals` or change `res.locals.requestId`; the log line and the
+// header keep this one, and audit events are refused if the two disagree.
+const retainedRequestIds = new WeakMap();
+// Responses whose ID request telemetry chose or confirmed. Only these may
+// record an audit event, so every event has an `http_request` line.
+const telemetryResponses = new WeakSet();
+/** The ID chosen for this response by caller attribution or request telemetry. */
+export function retainedRequestId(res) {
+    return typeof res === "object" && res !== null ? retainedRequestIds.get(res) : undefined;
+}
+/** The ID request telemetry itself chose or confirmed for this response, if it has run. */
+export function telemetryRequestId(res) {
+    if (typeof res !== "object" || res === null || !telemetryResponses.has(res))
+        return undefined;
+    return retainedRequestIds.get(res);
+}
+/**
+ * A request ID the fleet accepts: 1 to 200 visible ASCII characters. Audit
+ * events record it as their correlation ID, so it may not carry whitespace,
+ * control characters or non-ASCII text into a log line or an export.
+ */
+const WELL_FORMED_REQUEST_ID = /^[\x21-\x7e]{1,200}$/;
+export function isWellFormedRequestId(value) {
+    return typeof value === "string" && WELL_FORMED_REQUEST_ID.test(value);
+}
+/**
+ * Ensure request-scoped middleware shares one response-local correlation id.
+ *
+ * An inbound `X-Request-ID` is kept only when it is well formed; anything else
+ * (a space, an accent, more than 200 characters) is replaced by a minted UUID,
+ * so the log line, the response header and any audit event always carry the
+ * same ID (Matt, "Keep valid", mule-workspace#880, 2026-11-28). Until 0.6.0 a
+ * malformed header was kept, cut to 200 characters.
+ *
+ * An ID already on `res.locals.requestId` wins over the header, because a
+ * server put it there (Period Report's `installTrustedRequestId` issues one, so
+ * a caller cannot choose the ID its money writes are recorded under). It is
+ * held to the same rule: a malformed pre-set ID is replaced by a minted UUID.
+ *
+ * The first ID chosen for a response is kept for that response. A second call
+ * (caller attribution, then request telemetry, or telemetry installed twice)
+ * returns it again, or throws if `res.locals.requestId` has since been changed
+ * to a different ID, so a misordered trusted-ID middleware is caught rather
+ * than overwritten.
+ */
 export function ensureRequestId(req, res) {
-    const id = requestId(res) || requestHeader(req, "x-request-id") || crypto.randomUUID();
+    const kept = retainedRequestIds.get(res);
+    const preset = res.locals?.requestId;
+    if (kept !== undefined && preset !== undefined && preset !== kept) {
+        // Something between two installs (a trusted-ID middleware registered after
+        // caller attribution) put a different ID on the response. Overwriting it
+        // would silently record events under the earlier, possibly caller-chosen,
+        // ID; refuse so the misordering is fixed.
+        throw new Error("res.locals.requestId was changed after the request ID was chosen; register the middleware that " +
+            "sets it before installRenderCallerAttribution and installRequestTelemetry");
+    }
+    const inbound = req.get("x-request-id");
+    const id = kept !== undefined
+        ? kept
+        : preset !== undefined
+            ? isWellFormedRequestId(preset) ? preset : crypto.randomUUID()
+            : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();
+    retainedRequestIds.set(res, id);
     res.setHeader("X-Request-ID", id);
     res.locals.requestId = id;
     return id;
@@ -208,9 +272,12 @@ export function redactPath(path) {
  * payload never reaches anything registered later, and that 413 is exactly the
  * one worth seeing.
  *
- * An inbound `X-Request-ID` is honoured so a chain of calls shares one id. It is
- * length-capped and never parsed, so a hostile value is a nuisance at worst, but
- * it does mean the id is caller-controlled and not proof of anything.
+ * An inbound `X-Request-ID` is honoured so a chain of calls shares one id, but
+ * only when it is 1 to 200 visible ASCII characters (`isWellFormedRequestId`);
+ * otherwise a UUID is minted. A well-formed inbound id is still chosen by the
+ * caller and proves nothing, and an audit event records it permanently: an app
+ * that writes money should set a server-issued id on `res.locals.requestId`
+ * before this middleware, which then keeps it.
  *
  * Logged paths are passed through `redactPath`, so a capability token sitting in
  * a path segment does not reach the log source.
@@ -220,6 +287,7 @@ export function installRequestTelemetry(app, options = {}) {
     app.use((req, res, next) => {
         const started = performance.now();
         const id = ensureRequestId(req, res);
+        telemetryResponses.add(res);
         // `finish` fires when a response completes; `close` fires when the socket
         // closes, completed or not. Listening only for `finish` meant a client that
         // disconnected mid-response logged NOTHING AT ALL — client timeouts,

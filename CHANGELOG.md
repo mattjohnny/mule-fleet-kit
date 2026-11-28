@@ -29,8 +29,9 @@ Quarterly.
     `{}`, the same as on readback.
   - Lists must be plain arrays and objects plain or null-prototype, at every
     level: an `Array` subclass or class instance is refused anywhere.
-  - No string or key may hold NUL, a lone surrogate or a noncharacter, so a
-    Postgres `jsonb` insert cannot fail on the event.
+  - No string or key may hold NUL or a lone surrogate, which Postgres
+    `jsonb` refuses, or a noncharacter, which `jsonb` accepts but the kit
+    refuses as a fleet rule.
   - It reads no clock. It has no storage, chain, ordering, transaction or
     backfill.
 - **Always real figures.** `before` and `after` are `auditValue(figure)` or
@@ -72,7 +73,9 @@ Quarterly.
   It refuses singular and plural secret names in any case: `token`/`tokens`,
   `apiKey`/`apiKeys`, `session`/`sessions`, `JWTs`, `bearers`, `accessTOKENs`,
   `SECRETs`, `password`/`passwords`, `cookie`/`cookies` and similar. An
-  upper-case run ending in a plural "s" stays one segment. `tipToken` and
+  upper-case run ending in a plural "s" stays one segment. Two-word names
+  written as one (`AUTHHEADERS`) and case-split ones (`JwTs`) match too,
+  and `authorization`/`authorizations` are refused. `tipToken` and
   `tipTokens` are tip counts and are allowed. The matcher keeps no
   intermediate list, so a polluted `Array.prototype` setter cannot hide a
   segment from it.
@@ -87,15 +90,27 @@ Quarterly.
   kept for that response. The log line, the header and `requestId(res)` keep
   it even if later middleware replaces `res.locals`. `auditCorrelationId(res)`
   returns it, and refuses the write if `res.locals.requestId` has since been
-  changed to another ID, so an event never disagrees with the log. Until 0.6.0 a malformed header was
+  changed to another ID, so an event never disagrees with the log. Only
+  request telemetry makes an ID usable for an audit event: caller attribution
+  alone does not, so every event has an `http_request` line. If middleware
+  between caller attribution and telemetry sets a different ID, telemetry
+  refuses the request rather than overwrite a trusted ID with the caller's. Until 0.6.0 a malformed header was
   kept, cut to 200 characters.
 
   A well-formed inbound ID is still chosen by the caller, and an audit event
   keeps it permanently. An app that writes money should set a server-issued ID
   first, as Period Report's `installTrustedRequestId` does (SEC-04).
-- 97 new tests: 17 of them over real Express requests and three
+- 100 new tests: 20 of them over real Express requests and three
   compiling the published types as a TypeScript consumer. There are
-  89 new breakages in the mutation gate, 150 in all.
+  94 new breakages in the mutation gate, 155 in all.
+- **Known limits** (accepted at review, fleet-docs ADR 0002):
+  - Load one copy of fleet-kit per process. Two copies keep separate request-ID
+    records, so one copy's `auditCorrelationId` cannot see the other's
+    telemetry.
+  - Lists made in another Node `vm` context are refused, because they are not
+    this realm's `Array`.
+  - `auditHash` payloads follow the same text rules, so NUL is refused there
+    too.
 
 The [`v0.6.0` tag](https://github.com/mattjohnny/mule-fleet-kit/tree/v0.6.0)
 points to the reviewed merge commit containing version 0.6.0 and its

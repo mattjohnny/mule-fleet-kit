@@ -695,14 +695,8 @@ const MUTATIONS = [
   {
     name: "the audit detail guard matches secret words inside other words",
     file: "audit-event.ts",
-    from: "    if (!tipCount && (SECRET_SEGMENTS.has(segment) ||",
-    to: "    if (!tipCount && ([...SECRET_SEGMENTS].some((word) => segment.includes(word)) ||",
-  },
-  {
-    name: "the audit detail guard ignores two-word secret names",
-    file: "audit-event.ts",
-    from: " || SECRET_PAIRS.has(`${previous} ${segment}`))) found = true;",
-    to: ")) found = true;",
+    from: "    if (!tipCount && (SECRET_WORDS.has(segment) ||",
+    to: "    if (!tipCount && ([...SECRET_WORDS].some((word) => segment.includes(word)) ||",
   },
   {
     name: "the audit detail guard refuses tipTokens",
@@ -785,7 +779,7 @@ const MUTATIONS = [
   {
     name: "auditCorrelationId invents an ID when the request has none",
     file: "audit-event.ts",
-    from: "  if (!id) throw new RangeError(\"No request ID on this response; install request telemetry before the routes\");",
+    from: "  if (!id) throw new RangeError(\"No request ID from request telemetry on this response; install request telemetry before the routes\");",
     to: "  if (!id) return crypto.randomUUID();",
   },
   {
@@ -869,7 +863,7 @@ const MUTATIONS = [
   {
     name: "auditCorrelationId trusts res.locals instead of the retained ID",
     file: "audit-event.ts",
-    from: "  const id = retainedRequestId(res);",
+    from: "  const id = telemetryRequestId(res);",
     to: "  const id = (res as { locals?: { requestId?: string } }).locals?.requestId;",
   },
   {
@@ -943,6 +937,42 @@ const MUTATIONS = [
     file: "audit-event.ts",
     from: "[\\u061c\\u200e",
     to: "[\\u200e",
+  },
+  {
+    name: "ensureRequestId overwrites an ID changed between installs",
+    file: "telemetry.ts",
+    from: "  if (kept !== undefined && preset !== undefined && preset !== kept) {",
+    to: "  if (false) {",
+  },
+  {
+    name: "caller attribution alone makes a request ID audit-usable",
+    file: "telemetry.ts",
+    from: "  if (typeof res !== \"object\" || res === null || !telemetryResponses.has(res)) return undefined;",
+    to: "  if (typeof res !== \"object\" || res === null) return undefined;",
+  },
+  {
+    name: "request telemetry never marks its responses",
+    file: "telemetry.ts",
+    from: "    telemetryResponses.add(res);\n",
+    to: "",
+  },
+  {
+    name: "the audit detail guard ignores a secret split by case (JwTs)",
+    file: "audit-event.ts",
+    from: " || SECRET_WORDS.has(previous + segment))) found = true;",
+    to: ")) found = true;",
+  },
+  {
+    name: "the audit detail guard ignores a two-word secret written as one (AUTHHEADERS)",
+    file: "audit-event.ts",
+    from: "    if (!tipCount && (SECRET_WORDS.has(segment) ||",
+    to: "    if (!tipCount && (SECRET_SEGMENTS.has(segment) ||",
+  },
+  {
+    name: "the audit detail guard forgets authorizations",
+    file: "audit-event.ts",
+    from: "\"authorization\", \"authorizations\",",
+    to: "\"authorization\",",
   },
 ];
 

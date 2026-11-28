@@ -25,8 +25,10 @@ export declare function logEvent(level: LogLevel, event: string, fields?: Record
  * can be joined to its `http_request` line.
  */
 export declare function requestId(res: Response): string | undefined;
-/** The ID request telemetry chose for this response, if it has run. */
+/** The ID chosen for this response by caller attribution or request telemetry. */
 export declare function retainedRequestId(res: unknown): string | undefined;
+/** The ID request telemetry itself chose or confirmed for this response, if it has run. */
+export declare function telemetryRequestId(res: unknown): string | undefined;
 export declare function isWellFormedRequestId(value: unknown): value is string;
 /**
  * Ensure request-scoped middleware shares one response-local correlation id.

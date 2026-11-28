@@ -399,7 +399,9 @@ describe("detail is context, with a backstop against secrets", () => {
       "raw_json", "rawJson", "secret", "credential", "normalized_json", "object_key",
       "accessTokens", "refreshTokens", "apiKeys", "privateKeys", "clientSecrets", "passwords", "secrets",
       "cookies", "sessions", "jwts", "tokens", "session_ids", "auth_headers",
-      "JWTs", "bearers", "accessTOKENs", "SECRETs", "APIKEYs", "COOKIES", "myJWTs", "JWTsCount", "Bearers"];
+      "JWTs", "bearers", "accessTOKENs", "SECRETs", "APIKEYs", "COOKIES", "myJWTs", "JWTsCount", "Bearers",
+      "JwTs", "AUTHHEADERS", "authorizations", "Authorizations", "AUTHORIZATION", "AuthHeaders", "ApiKeys", "RAWJSON",
+      "myAUTHHEADERS", "x_rawjson", "staff_apikeys"];
     for (const key of keys) {
       refuses(() => createAuditEvent(input({ detail: { [key]: "x" } })), /detail/);
       refuses(() => createAuditEvent(input({ detail: { nested: [{ [key]: "x" }] } })), /detail/);
@@ -965,21 +967,24 @@ describe("text a jsonb column can store (round 4)", () => {
 
 describe("refusal messages (round 4)", () => {
   it("says figure once, and names the decimal-string range", () => {
-    let message = "";
-    try {
-      auditValue("5");
-    } catch (error) {
-      message = error.message;
+    const messageOf = (build) => {
+      try {
+        build();
+      } catch (error) {
+        return error.message;
+      }
+      assert.fail("expected a refusal");
+    };
+    for (const build of [
+      () => auditValue("5"),
+      () => auditValue({ cents: "5" }),
+      () => createAuditEvent(input({ after: { kind: "value", value: "5" } })),
+      () => createAuditEvent(input({ after: { kind: "value", value: { cents: "5" } } })),
+    ]) {
+      const message = messageOf(build);
+      assert.ok(!/figure figure/.test(message), message);
+      assert.match(message, /2\^53/);
     }
-    assert.ok(!/figure figure/.test(message), message);
-    assert.match(message, /2\^53/);
-    try {
-      createAuditEvent(input({ after: { kind: "value", value: { cents: "5" } } }));
-    } catch (error) {
-      message = error.message;
-    }
-    assert.ok(!/figure figure/.test(message), message);
-    assert.match(message, /2\^53/);
   });
 });
 
@@ -1000,5 +1005,110 @@ describe("shape consistency (round 4)", () => {
     refuses(() => createAuditEvent(input({ detail: { deep: [{ lines }] } })), /detail/);
     refuses(() => createAuditEvent(input({ detail: { deep: [[new Row()]] } })), /detail/);
     refuses(() => createAuditEvent(input({ after: { kind: "value", value: new Row() } })), /after/);
+  });
+});
+
+// --- round 5 (review of 882acc7) ---------------------------------------------
+
+const PROBE_KEY = "round-five-probe-key-0123456789abcdef";
+
+async function request(app, sent) {
+  const { once } = await import("node:events");
+  const http = await import("node:http");
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const lines = [];
+  const realLog = console.log;
+  const realError = console.error;
+  console.log = (line) => lines.push(String(line));
+  console.error = (line) => lines.push(String(line));
+  let response;
+  try {
+    response = await new Promise((resolve, reject) => {
+      const outgoing = http.request(
+        { host: "127.0.0.1", port: server.address().port, path: "/change", method: "POST", agent: false },
+        (incoming) => {
+          incoming.resume();
+          incoming.on("end", () => resolve({ status: incoming.statusCode, header: incoming.headers["x-request-id"] }));
+        },
+      );
+      outgoing.on("error", reject);
+      if (sent !== undefined) outgoing.setHeader("x-request-id", sent);
+      outgoing.end();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  } finally {
+    console.log = realLog;
+    console.error = realError;
+    server.close();
+  }
+  const logged = lines.filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
+    .filter((line) => line.event === "http_request" && line.path === "/change").map((line) => line.request_id);
+  return { ...response, logged };
+}
+
+describe("a trusted ID set between caller attribution and telemetry (round 5)", () => {
+  it("refuses the request instead of overwriting the trusted ID with the caller's", async () => {
+    const { default: express } = await import("express");
+    const { installRenderCallerAttribution, installRequestTelemetry } = await import("../dist/index.js");
+    const app = express();
+    installRenderCallerAttribution(app, { probeKey: PROBE_KEY });
+    app.use((_req, res, next) => {
+      res.locals.requestId = "srv-trusted-0001";
+      next();
+    });
+    installRequestTelemetry(app);
+    let recorded;
+    app.post("/change", (_req, res) => {
+      recorded = createAuditEvent(input({ correlationId: auditCorrelationId(res) }));
+      res.json({ ok: true });
+    });
+    const { status } = await request(app, "caller-chosen");
+    assert.equal(recorded, undefined, "no event may be recorded under the caller-chosen ID");
+    assert.equal(status, 500);
+  });
+
+  it("keeps the trusted ID when it is set before caller attribution", async () => {
+    const { default: express } = await import("express");
+    const { installRenderCallerAttribution, installRequestTelemetry } = await import("../dist/index.js");
+    const app = express();
+    app.use((_req, res, next) => {
+      res.locals.requestId = "srv-trusted-0002";
+      next();
+    });
+    installRenderCallerAttribution(app, { probeKey: PROBE_KEY });
+    installRequestTelemetry(app);
+    let recorded;
+    app.post("/change", (_req, res) => {
+      recorded = createAuditEvent(input({ correlationId: auditCorrelationId(res) }));
+      res.json({ ok: true });
+    });
+    const { status, header, logged } = await request(app, "caller-chosen");
+    assert.equal(status, 200);
+    assert.equal(header, "srv-trusted-0002");
+    assert.deepEqual(logged, ["srv-trusted-0002"]);
+    assert.equal(recorded?.correlationId, "srv-trusted-0002");
+  });
+});
+
+describe("the audit ID comes from request telemetry (round 5)", () => {
+  it("refuses when only caller attribution has run", async () => {
+    const { default: express } = await import("express");
+    const { installRenderCallerAttribution } = await import("../dist/index.js");
+    const app = express();
+    installRenderCallerAttribution(app, { probeKey: PROBE_KEY });
+    let refusal;
+    app.post("/change", (_req, res) => {
+      try {
+        auditCorrelationId(res);
+      } catch (error) {
+        refusal = error;
+      }
+      res.json({ ok: true });
+    });
+    const { header } = await request(app, "caller-chosen");
+    assert.ok(header, "caller attribution still sets X-Request-ID");
+    assert.ok(refusal instanceof RangeError, "auditCorrelationId must refuse without request telemetry");
+    assert.match(refusal.message, /request telemetry/);
   });
 });

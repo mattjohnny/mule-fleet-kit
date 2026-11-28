@@ -24,7 +24,7 @@
 // An app should let a refusal fail the write: a money change that cannot say
 // what it changed must not land silently.
 import crypto from "node:crypto";
-import { isWellFormedRequestId, retainedRequestId } from "./telemetry.js";
+import { isWellFormedRequestId, telemetryRequestId } from "./telemetry.js";
 /** The version of this shape. A stored event names it; a reader refuses any other. */
 export const AUDIT_EVENT_SHAPE = "mule.audit-event/1";
 const MAX_EVENT_BYTES = 64 * 1024;
@@ -60,8 +60,9 @@ const REASON_BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 // Every other format character (zero-width, BOM, soft hyphen, tags) and the
 // line and paragraph separators.
 const REASON_FORMAT = /[\p{Cf}\p{Zl}\p{Zp}]/u;
-// Text Postgres's jsonb cannot store, or stores wrongly: NUL, lone surrogates,
-// and the noncharacters (the same rule as IDs). Applied to every string and
+// Text an event never carries: NUL and lone surrogates, which Postgres jsonb
+// refuses, and the noncharacters (U+FFFE, U+FFFF and others), which jsonb
+// accepts but this kit refuses as a fleet rule. Applied to every string and
 // key in an event.
 const UNSTORABLE = /[\u0000\p{Cs}\p{Noncharacter_Code_Point}]/u;
 // A backstop, not a personal-data filter: a detail key named like a secret is
@@ -70,7 +71,7 @@ const UNSTORABLE = /[\u0000\p{Cs}\p{Noncharacter_Code_Point}]/u;
 // `tipToken` are tip counts, not credentials, and are allowed by name.
 const SECRET_SEGMENTS = new Set([
     "token", "tokens", "secret", "secrets", "password", "passwords", "passwd", "credential",
-    "credentials", "cookie", "cookies", "authorization", "session", "sessions", "jwt", "jwts",
+    "credentials", "cookie", "cookies", "authorization", "authorizations", "session", "sessions", "jwt", "jwts",
     "bearer", "bearers", "apikey", "apikeys",
 ]);
 const SECRET_PAIRS = new Set([
@@ -79,6 +80,9 @@ const SECRET_PAIRS = new Set([
     "access key", "access keys", "private key", "private keys",
 ]);
 const TIP_COUNTS = new Set(["token", "tokens"]);
+// Every secret name written as one word, so `AUTHHEADERS`, `RAWJSON` and a
+// case-split `JwTs` (`jw` + `ts`) match too.
+const SECRET_WORDS = new Set([...SECRET_SEGMENTS, ...[...SECRET_PAIRS].map((pair) => pair.replace(" ", ""))]);
 const INPUT_KEYS = ["at", "actor", "action", "subject", "before", "after", "correlationId", "reason", "detail"];
 const EVENT_KEYS = ["shape", "occurredAt", "actor", "action", "subject", "before", "after", "correlationId", "reason", "detail"];
 const SUBJECT_KEYS = ["kind", "id", "location"];
@@ -341,7 +345,7 @@ function namedLikeASecret(key) {
         if (found)
             return;
         const tipCount = previous === "tip" && TIP_COUNTS.has(segment);
-        if (!tipCount && (SECRET_SEGMENTS.has(segment) || SECRET_PAIRS.has(`${previous} ${segment}`)))
+        if (!tipCount && (SECRET_WORDS.has(segment) || SECRET_WORDS.has(previous + segment)))
             found = true;
         previous = segment;
     });
@@ -611,9 +615,9 @@ function onlyKeys(record, allowed, where) {
  * event must never name a request the log does not.
  */
 export function auditCorrelationId(res) {
-    const id = retainedRequestId(res);
+    const id = telemetryRequestId(res);
     if (!id)
-        throw new RangeError("No request ID on this response; install request telemetry before the routes");
+        throw new RangeError("No request ID from request telemetry on this response; install request telemetry before the routes");
     const current = res.locals?.requestId;
     if (current !== undefined && current !== id) {
         throw new RangeError("res.locals.requestId was changed after request telemetry ran; set it in middleware registered " +

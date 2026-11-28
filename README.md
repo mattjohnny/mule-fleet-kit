@@ -313,8 +313,13 @@ await inTransaction(pool, async (client) => {
   the log line, the header and `requestId(res)` keep it even if later
   middleware replaces `res.locals`. `auditCorrelationId(res)` returns it and
   refuses the write if `res.locals.requestId` has been changed to another ID
-  after telemetry ran. Register any middleware that sets the ID before
-  `installRequestTelemetry`. Scheduled work passes its own run ID.
+  after telemetry ran. The ID must come from request telemetry itself: caller
+  attribution alone does not make it usable for an audit event, so every event
+  has an `http_request` line. If middleware registered between caller
+  attribution and telemetry sets a different ID, telemetry refuses the request
+  instead of overwriting it. Register any middleware that sets the ID before
+  `installRenderCallerAttribution` and `installRequestTelemetry`. Scheduled
+  work passes its own run ID.
 
   > **A well-formed inbound `X-Request-ID` is still chosen by the caller**,
   > and an audit event keeps it for as long as the figure. An app that
@@ -327,8 +332,9 @@ await inTransaction(pool, async (client) => {
   - accessors, hidden and symbol keys, and `__proto__`;
   - named properties on a list, `Array` subclasses and class instances, at any
     level;
-  - NUL, lone surrogates and noncharacters in any string or key (a Postgres
-    `jsonb` column cannot store them);
+  - NUL and lone surrogates in any string or key, which a Postgres `jsonb`
+    column refuses, and noncharacters (U+FFFE, U+FFFF and others), which
+    `jsonb` accepts but the kit refuses as a fleet rule;
   - an unknown field.
 
   An explicit `undefined` for `reason`, `detail` or `subject.location` means
@@ -353,7 +359,8 @@ await inTransaction(pool, async (client) => {
   splitter. Singular and plural forms are both refused, in any case: `token`,
   `accessTokens`, `accessTOKENs`, `password`, `apiKeys`, `session`,
   `sessions`, `JWTs`, `bearers`, `SECRETs`, `authHeader`, `rawJson` and
-  similar. `tipToken` and `tipTokens`
+  similar. Case does not hide a name: `JwTs`, `AUTHHEADERS` and `authorizations`
+  are refused too. `tipToken` and `tipTokens`
   (tip counts) are allowed. The matcher keeps no intermediate list, so a
   polluted `Array.prototype` setter cannot hide a segment. Deciding what personal data belongs in an event
   is still the app's job.
@@ -364,6 +371,15 @@ await inTransaction(pool, async (client) => {
   no whitespace, so equal events give equal strings. Read stored or exported
   events back through `readAuditEvent`. It applies the same checks, requires
   every part, and refuses another shape version.
+
+- **Known limits** (accepted at review, fleet-docs ADR 0002):
+  - Load one copy of fleet-kit per process. Two copies keep separate request-ID
+    records, so one copy's `auditCorrelationId` cannot see the other's
+    telemetry.
+  - Lists made in another Node `vm` context are refused, because they are not
+    this realm's `Array`.
+  - `auditHash` payloads follow the same text rules, so NUL is refused there
+    too.
 
 ## Events
 
@@ -481,7 +497,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 150 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 155 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

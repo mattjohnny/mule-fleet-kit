@@ -161,10 +161,19 @@ export function requestId(res: Response): string | undefined {
 // replace `res.locals` or change `res.locals.requestId`; the log line and the
 // header keep this one, and audit events are refused if the two disagree.
 const retainedRequestIds = new WeakMap<object, string>();
+// Responses whose ID request telemetry chose or confirmed. Only these may
+// record an audit event, so every event has an `http_request` line.
+const telemetryResponses = new WeakSet<object>();
 
-/** The ID request telemetry chose for this response, if it has run. */
+/** The ID chosen for this response by caller attribution or request telemetry. */
 export function retainedRequestId(res: unknown): string | undefined {
   return typeof res === "object" && res !== null ? retainedRequestIds.get(res) : undefined;
+}
+
+/** The ID request telemetry itself chose or confirmed for this response, if it has run. */
+export function telemetryRequestId(res: unknown): string | undefined {
+  if (typeof res !== "object" || res === null || !telemetryResponses.has(res)) return undefined;
+  return retainedRequestIds.get(res);
 }
 
 /**
@@ -199,6 +208,16 @@ export function isWellFormedRequestId(value: unknown): value is string {
 export function ensureRequestId(req: Request, res: Response): string {
   const kept = retainedRequestIds.get(res);
   const preset: unknown = res.locals?.requestId;
+  if (kept !== undefined && preset !== undefined && preset !== kept) {
+    // Something between two installs (a trusted-ID middleware registered after
+    // caller attribution) put a different ID on the response. Overwriting it
+    // would silently record events under the earlier, possibly caller-chosen,
+    // ID; refuse so the misordering is fixed.
+    throw new Error(
+      "res.locals.requestId was changed after the request ID was chosen; register the middleware that " +
+        "sets it before installRenderCallerAttribution and installRequestTelemetry",
+    );
+  }
   const inbound = req.get("x-request-id");
   const id: string =
     kept !== undefined
@@ -306,6 +325,7 @@ export function installRequestTelemetry(
   app.use((req, res, next) => {
     const started = performance.now();
     const id = ensureRequestId(req, res);
+    telemetryResponses.add(res);
 
     // `finish` fires when a response completes; `close` fires when the socket
     // closes, completed or not. Listening only for `finish` meant a client that

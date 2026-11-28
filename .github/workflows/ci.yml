@@ -25,7 +25,9 @@ jobs:
   verify:
     name: Typecheck, tests, build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The mutation gate runs one full build and suite per mutant (135 at 0.6.0);
+    # 15 minutes cancelled it at 8c72d7f. 45 leaves room for the next brick's.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 

@@ -309,7 +309,12 @@ await inTransaction(pool, async (client) => {
   response and the log join up. Telemetry keeps an ID only when it is 1 to
   200 visible ASCII characters, and mints a UUID otherwise. An ID a server
   set on `res.locals.requestId` before telemetry runs wins over the header,
-  under the same rule. Scheduled work passes its own run ID.
+  under the same rule. Telemetry keeps the first ID it chooses for a response:
+  the log line, the header and `requestId(res)` keep it even if later
+  middleware replaces `res.locals`. `auditCorrelationId(res)` returns it and
+  refuses the write if `res.locals.requestId` has been changed to another ID
+  after telemetry ran. Register any middleware that sets the ID before
+  `installRequestTelemetry`. Scheduled work passes its own run ID.
 
   > **A well-formed inbound `X-Request-ID` is still chosen by the caller**,
   > and an audit event keeps it for as long as the figure. An app that
@@ -320,11 +325,15 @@ await inTransaction(pool, async (client) => {
   the copy. What is checked is exactly what is stored. A polluted
   `Object.prototype` can neither supply nor swallow a value. It refuses:
   - accessors, hidden and symbol keys, and `__proto__`;
-  - named properties on a list, and class instances;
+  - named properties on a list, `Array` subclasses and class instances, at any
+    level;
+  - NUL, lone surrogates and noncharacters in any string or key (a Postgres
+    `jsonb` column cannot store them);
   - an unknown field.
 
   An explicit `undefined` for `reason`, `detail` or `subject.location` means
-  absent. The reader requires every part.
+  absent, and the types allow it under `exactOptionalPropertyTypes`. The
+  reader requires every part.
 - **Text rules.**
   - **IDs** refuse controls, format characters, lone surrogates, line and
     paragraph separators, default-ignorable code points (U+034F, U+3164,
@@ -341,9 +350,10 @@ await inTransaction(pool, async (client) => {
   Let a refusal fail the write.
 - **The detail guard is a backstop, not a personal-data filter.** It refuses
   a key named like a secret, matched on whole name segments by a single-pass
-  splitter. Singular and plural forms are both refused: `token`,
-  `accessTokens`, `password`, `apiKeys`, `session`, `sessions`, `jwt`,
-  `bearer`, `authHeader`, `rawJson` and similar. `tipToken` and `tipTokens`
+  splitter. Singular and plural forms are both refused, in any case: `token`,
+  `accessTokens`, `accessTOKENs`, `password`, `apiKeys`, `session`,
+  `sessions`, `JWTs`, `bearers`, `SECRETs`, `authHeader`, `rawJson` and
+  similar. `tipToken` and `tipTokens`
   (tip counts) are allowed. The matcher keeps no intermediate list, so a
   polluted `Array.prototype` setter cannot hide a segment. Deciding what personal data belongs in an event
   is still the app's job.
@@ -471,7 +481,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 135 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 150 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

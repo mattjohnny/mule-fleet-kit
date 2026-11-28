@@ -66,15 +66,15 @@ export interface AuditEventInput {
     subject: {
         kind: string;
         id: string;
-        location?: string | null;
+        location?: string | null | undefined;
     };
     before: AuditState;
     after: AuditState;
     correlationId: string;
-    reason?: string | null;
+    reason?: string | null | undefined;
     detail?: {
         readonly [key: string]: AuditJson;
-    };
+    } | undefined;
 }
 /**
  * A SHA-256 digest of a payload's canonical JSON, for `detail`. A type alias,
@@ -118,6 +118,11 @@ export declare function canonicalAuditJson(event: AuditEvent): string;
  * for that request carries. Refuses when there is none rather than inventing
  * one, so a missing telemetry install shows up as a failed write in testing.
  * Scheduled work has no request; it passes its own run ID to the constructor.
+ *
+ * The ID is the one telemetry kept for this response, which the log line and
+ * the response header carry. If middleware registered after telemetry has since
+ * put a different ID on `res.locals.requestId`, the write is refused: the
+ * event must never name a request the log does not.
  */
 export declare function auditCorrelationId(res: Pick<Response, "locals"> | {
     locals?: unknown;

@@ -168,7 +168,7 @@ describe("figures are whole cents (Matt: whole cents)", () => {
 
   it("refuses a fraction, an unsafe integer and negative zero", () => {
     for (const figure of [0.5, 1305.25, Number.MAX_SAFE_INTEGER + 1, -(2 ** 60), -0, Number.NaN, Number.POSITIVE_INFINITY]) {
-      refuses(() => auditValue(figure), /figure/);
+      refuses(() => auditValue(figure), /value/);
       refuses(() => createAuditEvent(input({ after: { kind: "value", value: figure } })), /after/);
     }
   });
@@ -318,8 +318,8 @@ describe("createAuditEvent refuses an event that would not say what happened", (
   });
 
   it("refuses IDs that would look the same as another, or forge a line", () => {
-    const bad = ["a\nb", "a\u0000", "a\u007f", "a\u0085b", "a​b", "a‍b", "﻿a", "a b", "a b",
-      "a‮b", "a⁦b", " person-42", "person-42 ", "\tperson", "   "];
+    const bad = ["a\nb", "a\u0000", "a\u007f", "a\u0085b", "a\u200bb", "a\u200db", "\ufeffa", "a\u2028b", "a\u2029b",
+      "a\u202eb", "a\u2066b", " person-42", "person-42 ", "\tperson", "   "];
     for (const id of bad) {
       refuses(() => createAuditEvent(input({ actor: { kind: "person", id } })), /actor/);
       refuses(() => createAuditEvent(input({ subject: { kind: "report", id } })), /subject/);
@@ -380,7 +380,7 @@ describe("the reason is text a person wrote", () => {
   });
 
   it("refuses bidi controls that would make the reason read differently", () => {
-    for (const reason of ["pay ‮0001", "a‪b", "a‫b", "a‬b", "a‭b", "a⁦b", "a⁧b", "a⁨b", "a⁩b"]) {
+    for (const reason of ["pay \u202e0001", "a\u061cb", "a\u200eb", "a\u200fb", "a\u202ab", "a\u202bb", "a\u202cb", "a\u202db", "a\u2066b", "a\u2067b", "a\u2068b", "a\u2069b"]) {
       refuses(() => createAuditEvent(input({ reason })), /reason.*direction/);
     }
   });
@@ -398,7 +398,8 @@ describe("detail is context, with a backstop against secrets", () => {
       "authorization", "session", "sessionId", "session_id", "jwt", "bearer", "authHeader", "auth_header",
       "raw_json", "rawJson", "secret", "credential", "normalized_json", "object_key",
       "accessTokens", "refreshTokens", "apiKeys", "privateKeys", "clientSecrets", "passwords", "secrets",
-      "cookies", "sessions", "jwts", "tokens", "session_ids", "auth_headers"];
+      "cookies", "sessions", "jwts", "tokens", "session_ids", "auth_headers",
+      "JWTs", "bearers", "accessTOKENs", "SECRETs", "APIKEYs", "COOKIES", "myJWTs", "JWTsCount", "Bearers"];
     for (const key of keys) {
       refuses(() => createAuditEvent(input({ detail: { [key]: "x" } })), /detail/);
       refuses(() => createAuditEvent(input({ detail: { nested: [{ [key]: "x" }] } })), /detail/);
@@ -406,7 +407,8 @@ describe("detail is context, with a backstop against secrets", () => {
   });
 
   it("does not refuse harmless keys that merely contain a secret word", () => {
-    for (const key of ["tipTokens", "tip_tokens", "tipToken", "TipTokens", "overrideRowId", "versionId", "passwordless_note", "keyCount"]) {
+    for (const key of ["tipTokens", "tip_tokens", "tipToken", "TipTokens", "tipTOKENs", "TIP_TOKENS", "overrideRowId", "versionId",
+      "passwordless_note", "keyCount", "IDs", "URLs", "APIs"]) {
       accepts(() => createAuditEvent(input({ detail: { [key]: 1 } })));
     }
   });
@@ -510,8 +512,8 @@ describe("readAuditEvent checks a stored or exported event on the way back in", 
 });
 
 describe("auditCorrelationId takes the correlation ID from the kit's request ID", () => {
-  it("returns the request ID installRequestTelemetry put on the response", () => {
-    assert.equal(auditCorrelationId({ locals: { requestId: "req-1" } }), "req-1");
+  it("refuses an ID set by hand on a response telemetry never saw", () => {
+    refuses(() => auditCorrelationId({ locals: { requestId: "req-1" } }), /request ID/);
   });
 
   it("refuses when there is no request ID, rather than inventing one", () => {
@@ -572,7 +574,7 @@ describe("request IDs over a real request (Matt: keep valid)", () => {
   it("joins the recorded event to the response header and the request's one log line", async () => {
     const { header, recorded, logged } = await changeOverRealRequest(undefined);
     assert.match(header ?? "", UUID);
-    assert.equal(recorded.correlationId, header);
+    assert.equal(recorded?.correlationId, header);
     assert.equal(logged.length, 1, "exactly one http_request line, on stdout or stderr");
     assert.equal(logged[0].request_id, header);
   });
@@ -580,7 +582,7 @@ describe("request IDs over a real request (Matt: keep valid)", () => {
   it("keeps a well-formed inbound X-Request-ID", async () => {
     const { header, recorded, logged } = await changeOverRealRequest("upstream-7f3a:batch_17");
     assert.equal(header, "upstream-7f3a:batch_17");
-    assert.equal(recorded.correlationId, header);
+    assert.equal(recorded?.correlationId, header);
     assert.equal(logged[0]?.request_id, header);
   });
 
@@ -588,7 +590,7 @@ describe("request IDs over a real request (Matt: keep valid)", () => {
     it(`mints its own ID instead of keeping ${JSON.stringify(sent.slice(0, 12))}`, async () => {
       const { header, recorded, logged } = await changeOverRealRequest(sent);
       assert.match(header ?? "", UUID);
-      assert.equal(recorded.correlationId, header);
+      assert.equal(recorded?.correlationId, header);
       assert.equal(logged[0]?.request_id, header);
     });
   }
@@ -730,16 +732,16 @@ describe("the detail-key matcher is linear", () => {
 
 describe("text rules for reasons and IDs (round 3)", () => {
   it("refuses every format character in a reason", () => {
-    for (const reason of ["a‎b", "a‏b", "a؜b", "a​b", "﻿a", "a­b", "a⁠b", "a⁤b",
-      "a\u{e0001}b", "a\u{e0041}b", "a b", "a b"]) {
+    for (const reason of ["a\u200eb", "a\u200fb", "a\u061cb", "a\u200bb", "\ufeffa", "a\u00adb", "a\u2060b", "a\u2064b",
+      "a\u{e0001}b", "a\u{e0041}b", "a\u2028b", "a\u2029b"]) {
       refuses(() => createAuditEvent(input({ reason })), /reason/);
     }
     assert.equal(createAuditEvent(input({ reason: "Café — 50% off, 2×" })).reason, "Café — 50% off, 2×");
   });
 
   it("refuses default-ignorable, blank-looking, surrogate and non-characters in IDs", () => {
-    for (const id of ["a͏b", "aㅤb", "a⠀b", "a️b", "aᅟb", "aﾠb", "a\ud800b", "a\udc00b",
-      "a￾b", "a￿b", "ㅤ", "⠀"]) {
+    for (const id of ["a\u034fb", "a\u3164b", "a\u2800b", "a\ufe0fb", "a\u115fb", "a\uffa0b", "a\ud800b", "a\udc00b",
+      "a\ufffeb", "a\uffffb", "\u3164", "\u2800"]) {
       refuses(() => createAuditEvent(input({ actor: { kind: "person", id } })), /actor/);
       refuses(() => createAuditEvent(input({ subject: { kind: "report", id } })), /subject/);
     }
@@ -799,7 +801,7 @@ describe("request IDs a server already set (round 3)", () => {
   it("keeps a well-formed server-issued ID over the caller's", async () => {
     const { header, recorded, logged } = await withPreset("srv-6c1f0e2a", "caller-chosen");
     assert.equal(header, "srv-6c1f0e2a");
-    assert.equal(recorded.correlationId, header);
+    assert.equal(recorded?.correlationId, header);
     assert.equal(logged[0]?.request_id, header);
   });
 
@@ -807,8 +809,196 @@ describe("request IDs a server already set (round 3)", () => {
     it(`mints its own ID when the pre-set ID is ${JSON.stringify(preset).slice(0, 14)}`, async () => {
       const { header, recorded, logged } = await withPreset(preset, "caller-chosen");
       assert.match(header ?? "", UUID);
-      assert.equal(recorded.correlationId, header);
+      assert.equal(recorded?.correlationId, header);
       assert.equal(logged[0]?.request_id, header);
     });
   }
+});
+
+// --- round 4 (final review of 8c72d7f) ---------------------------------------
+
+describe("one request ID per response (round 4)", () => {
+  // Middleware runs before and after telemetry; the route records an event or
+  // the refusal. In every case the header, the log line and the event agree,
+  // or the write is refused.
+  async function run({ before = [], after = [], sent } = {}) {
+    const { default: express } = await import("express");
+    const { once } = await import("node:events");
+    const http = await import("node:http");
+    const { installRequestTelemetry, requestId } = await import("../dist/index.js");
+    const app = express();
+    for (const step of before) app.use(step);
+    installRequestTelemetry(app);
+    for (const step of after) app.use(step);
+    let recorded;
+    let refusal;
+    let kitId;
+    app.post("/change", (_req, res) => {
+      kitId = requestId(res);
+      try {
+        recorded = createAuditEvent(input({ correlationId: auditCorrelationId(res) }));
+      } catch (error) {
+        refusal = error;
+      }
+      res.json({ ok: true });
+    });
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const lines = [];
+    const realLog = console.log;
+    const realError = console.error;
+    console.log = (line) => lines.push(String(line));
+    console.error = (line) => lines.push(String(line));
+    let header;
+    try {
+      header = await new Promise((resolve, reject) => {
+        const request = http.request(
+          { host: "127.0.0.1", port: server.address().port, path: "/change", method: "POST", agent: false },
+          (response) => {
+            response.resume();
+            response.on("end", () => resolve(response.headers["x-request-id"]));
+          },
+        );
+        request.on("error", reject);
+        if (sent !== undefined) request.setHeader("x-request-id", sent);
+        request.end();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    } finally {
+      console.log = realLog;
+      console.error = realError;
+      server.close();
+    }
+    const logged = lines.filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
+      .filter((line) => line.event === "http_request" && line.path === "/change");
+    assert.ok(logged.length >= 1, "an http_request line");
+    assert.equal(new Set(logged.map((line) => line.request_id)).size, 1, "every log line names the same request");
+    return { header, recorded, refusal, kitId, logged: logged[0].request_id };
+  }
+
+  it("agrees in the normal order", async () => {
+    const { header, recorded, refusal, logged } = await run({ sent: "upstream-1" });
+    assert.equal(refusal, undefined);
+    assert.equal(header, "upstream-1");
+    assert.equal(logged, header);
+    assert.equal(recorded?.correlationId, header);
+  });
+
+  it("agrees when later middleware replaces res.locals", async () => {
+    const { header, recorded, refusal, kitId, logged } = await run({
+      sent: "upstream-2",
+      after: [(_req, res, next) => { res.locals = {}; next(); }],
+    });
+    assert.equal(refusal, undefined, refusal?.message);
+    assert.equal(kitId, "upstream-2", "requestId(res) keeps the telemetry ID too");
+    assert.equal(header, "upstream-2");
+    assert.equal(logged, header);
+    assert.equal(recorded?.correlationId, header);
+  });
+
+  it("refuses the write when later middleware replaces res.locals with another ID", async () => {
+    const { header, recorded, refusal, logged } = await run({
+      sent: "upstream-3",
+      after: [(_req, res, next) => { res.locals = { requestId: "replaced-id" }; next(); }],
+    });
+    assert.equal(recorded, undefined);
+    assert.ok(refusal instanceof RangeError);
+    assert.match(refusal.message, /after request telemetry/);
+    assert.equal(header, "upstream-3");
+    assert.equal(logged, header);
+  });
+
+  it("refuses the write when later middleware sets a different ID", async () => {
+    const { header, recorded, refusal, logged } = await run({
+      after: [(_req, res, next) => { res.locals.requestId = "late-id"; next(); }],
+    });
+    assert.equal(recorded, undefined);
+    assert.match(refusal?.message ?? "", /after request telemetry/);
+    assert.match(header ?? "", UUID);
+    assert.equal(logged, header);
+  });
+
+  it("refuses the write when later middleware puts a getter on the ID", async () => {
+    const { header, recorded, refusal, logged } = await run({
+      sent: "upstream-4",
+      after: [(_req, res, next) => {
+        Object.defineProperty(res.locals, "requestId", { configurable: true, get: () => "getter-id" });
+        next();
+      }],
+    });
+    assert.equal(recorded, undefined);
+    assert.match(refusal?.message ?? "", /after request telemetry/);
+    assert.equal(header, "upstream-4");
+    assert.equal(logged, header);
+  });
+
+  it("keeps the first ID when telemetry runs again on the same response", async () => {
+    const { installRequestTelemetry } = await import("../dist/index.js");
+    const second = (await import("express")).default();
+    installRequestTelemetry(second);
+    const { header, recorded, refusal, logged } = await run({
+      after: [(req, res, next) => { res.locals.requestId = undefined; second(req, res, next); }],
+    });
+    assert.equal(refusal, undefined, refusal?.message);
+    assert.match(header ?? "", UUID);
+    assert.equal(logged, header);
+    assert.equal(recorded?.correlationId, header);
+  });
+});
+
+describe("text a jsonb column can store (round 4)", () => {
+  it("refuses NUL, lone surrogates and noncharacters in a reason", () => {
+    for (const reason of ["a\u0000b", "a\ud800b", "a\udfffb", "a\ufffeb", "a\uffffb"]) {
+      refuses(() => createAuditEvent(input({ reason })), /reason/);
+    }
+  });
+
+  it("refuses them in detail strings and keys", () => {
+    for (const bad of ["a\u0000b", "a\ud800b", "a\ufffeb", "a\uffffb"]) {
+      refuses(() => createAuditEvent(input({ detail: { note: bad } })), /detail/);
+      refuses(() => createAuditEvent(input({ detail: { [bad]: 1 } })), /detail/);
+      refuses(() => createAuditEvent(input({ detail: { list: [{ note: bad }] } })), /detail/);
+    }
+    accepts(() => createAuditEvent(input({ detail: { note: "Zoë 😀 ✓" } })));
+  });
+});
+
+describe("refusal messages (round 4)", () => {
+  it("says figure once, and names the decimal-string range", () => {
+    let message = "";
+    try {
+      auditValue("5");
+    } catch (error) {
+      message = error.message;
+    }
+    assert.ok(!/figure figure/.test(message), message);
+    assert.match(message, /2\^53/);
+    try {
+      createAuditEvent(input({ after: { kind: "value", value: { cents: "5" } } }));
+    } catch (error) {
+      message = error.message;
+    }
+    assert.ok(!/figure figure/.test(message), message);
+    assert.match(message, /2\^53/);
+  });
+});
+
+describe("shape consistency (round 4)", () => {
+  it("gives an omitted detail the same null-prototype object as a readback", () => {
+    const event = createAuditEvent(input());
+    assert.equal(Object.getPrototypeOf(event.detail), null);
+    assert.equal(Object.getPrototypeOf(readAuditEvent(stored(event)).detail), null);
+  });
+
+  it("refuses Array subclasses and class instances at every level", () => {
+    class Lines extends Array {}
+    const lines = Lines.from([1, 2]);
+    class Row {
+      constructor() { this.n = 1; }
+    }
+    refuses(() => createAuditEvent(input({ detail: { lines } })), /detail/);
+    refuses(() => createAuditEvent(input({ detail: { deep: [{ lines }] } })), /detail/);
+    refuses(() => createAuditEvent(input({ detail: { deep: [[new Row()]] } })), /detail/);
+    refuses(() => createAuditEvent(input({ after: { kind: "value", value: new Row() } })), /after/);
+  });
 });

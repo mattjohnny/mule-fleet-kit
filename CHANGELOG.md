@@ -24,7 +24,13 @@ Quarterly.
   - It refuses accessors, hidden and symbol keys, `__proto__`, named
     properties on lists, and class instances.
   - An explicit `undefined` for `reason`, `detail` or `subject.location`
-    means the part is absent.
+    means the part is absent, and the input types say so (`| undefined`, for
+    `exactOptionalPropertyTypes`). An omitted `detail` is a null-prototype
+    `{}`, the same as on readback.
+  - Lists must be plain arrays and objects plain or null-prototype, at every
+    level: an `Array` subclass or class instance is refused anywhere.
+  - No string or key may hold NUL, a lone surrogate or a noncharacter, so a
+    Postgres `jsonb` insert cannot fail on the event.
   - It reads no clock. It has no storage, chain, ordering, transaction or
     backfill.
 - **Always real figures.** `before` and `after` are `auditValue(figure)` or
@@ -63,9 +69,10 @@ Quarterly.
     characters.
 - **Detail guard: a backstop, not a personal-data filter.** It matches whole
   name segments, using a single-pass splitter that stays linear on long keys.
-  It refuses singular and plural secret names: `token`/`tokens`, `apiKey`/
-  `apiKeys`, `session`/`sessions`, `jwt`/`jwts`, `password`/`passwords`,
-  `secret`/`secrets`, `cookie`/`cookies` and similar. `tipToken` and
+  It refuses singular and plural secret names in any case: `token`/`tokens`,
+  `apiKey`/`apiKeys`, `session`/`sessions`, `JWTs`, `bearers`, `accessTOKENs`,
+  `SECRETs`, `password`/`passwords`, `cookie`/`cookies` and similar. An
+  upper-case run ending in a plural "s" stays one segment. `tipToken` and
   `tipTokens` are tip counts and are allowed. The matcher keeps no
   intermediate list, so a polluted `Array.prototype` setter cannot hide a
   segment from it.
@@ -76,16 +83,19 @@ Quarterly.
   and caller attribution now keep a request ID only when it is 1 to 200
   visible ASCII characters (`isWellFormedRequestId`). An ID a server already
   set on `res.locals.requestId` wins over the inbound header, under the same
-  rule; otherwise a UUID is minted. The log line, the response header and any
-  audit event always carry the same ID. Until 0.6.0 a malformed header was
+  rule; otherwise a UUID is minted. The first ID chosen for a response is
+  kept for that response. The log line, the header and `requestId(res)` keep
+  it even if later middleware replaces `res.locals`. `auditCorrelationId(res)`
+  returns it, and refuses the write if `res.locals.requestId` has since been
+  changed to another ID, so an event never disagrees with the log. Until 0.6.0 a malformed header was
   kept, cut to 200 characters.
 
   A well-formed inbound ID is still chosen by the caller, and an audit event
   keeps it permanently. An app that writes money should set a server-issued ID
   first, as Period Report's `installTrustedRequestId` does (SEC-04).
-- 85 new tests, 11 of them over real Express requests and one
+- 97 new tests: 17 of them over real Express requests and three
   compiling the published types as a TypeScript consumer. There are
-  74 new breakages in the mutation gate, 135 in all.
+  89 new breakages in the mutation gate, 150 in all.
 
 The [`v0.6.0` tag](https://github.com/mattjohnny/mule-fleet-kit/tree/v0.6.0)
 points to the reviewed merge commit containing version 0.6.0 and its

@@ -163,14 +163,14 @@ const MUTATIONS = [
   {
     name: "an inbound request id is ignored",
     file: "telemetry.ts",
-    from: "      : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();",
-    to: "      : crypto.randomUUID();",
+    from: "        : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();",
+    to: "        : crypto.randomUUID();",
   },
   {
     name: "request telemetry replaces an earlier probe correlation id",
     file: "telemetry.ts",
-    from: "    preset !== undefined\n      ? isWellFormedRequestId(preset) ? preset : crypto.randomUUID()\n",
-    to: "    false\n      ? \"unused\"\n",
+    from: "      : preset !== undefined\n",
+    to: "      : preset === \"never-a-preset-id\"\n",
   },
   {
     name: "one request logs two lines",
@@ -479,20 +479,14 @@ const MUTATIONS = [
   {
     name: "audit IDs may carry C1, zero-width, bidi or separator characters",
     file: "audit-event.ts",
-    from: "  /[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\p{Noncharacter_Code_Point}\\u2800]/u;",
+    from: "  /[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]/u;",
     to: "  /[\\x00-\\x1f\\x7f]/u;",
   },
   {
-    name: "audit IDs may carry default-ignorable, non- or blank braille characters",
+    name: "audit IDs may carry default-ignorable or blank braille characters",
     file: "audit-event.ts",
-    from: "\\p{Default_Ignorable_Code_Point}\\p{Noncharacter_Code_Point}\\u2800]/u;",
+    from: "\\p{Default_Ignorable_Code_Point}\\u2800]/u;",
     to: "]/u;",
-  },
-  {
-    name: "audit IDs may carry lone surrogates",
-    file: "audit-event.ts",
-    from: "\\p{Cf}\\p{Cs}\\p{Zl}",
-    to: "\\p{Cf}\\p{Zl}",
   },
   {
     name: "audit IDs may start or end with whitespace",
@@ -611,8 +605,8 @@ const MUTATIONS = [
   {
     name: "the audit snapshot accepts a __proto__ key",
     file: "audit-event.ts",
-    from: "    if (key === \"__proto__\") throw new RangeError(`${where} must not carry a __proto__ key`);\n    const item",
-    to: "    const item",
+    from: "    if (key === \"__proto__\") throw new RangeError(`${where} must not carry a __proto__ key`);\n    if (UNSTORABLE.test(key))",
+    to: "    if (UNSTORABLE.test(key))",
   },
   {
     name: "an audit list may carry named properties",
@@ -725,13 +719,13 @@ const MUTATIONS = [
   {
     name: "the audit name splitter does not split camelCase",
     file: "audit-event.ts",
-    from: "      if (previous === \"lower\" || previous === \"digit\" || (previous === \"upper\" && next === \"lower\")) {",
-    to: "      if (previous === \"upper\" && next === \"lower\") {",
+    from: "      if (previous === \"lower\" || previous === \"digit\" || (previous === \"upper\" && next === \"lower\" && !pluralS)) {",
+    to: "      if (previous === \"upper\" && next === \"lower\" && !pluralS) {",
   },
   {
     name: "the audit name splitter does not split acronyms",
     file: "audit-event.ts",
-    from: " || (previous === \"upper\" && next === \"lower\")) {",
+    from: " || (previous === \"upper\" && next === \"lower\" && !pluralS)) {",
     to: ") {",
   },
   {
@@ -839,20 +833,116 @@ const MUTATIONS = [
   {
     name: "telemetry keeps a malformed inbound X-Request-ID",
     file: "telemetry.ts",
-    from: "      : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();",
-    to: "      : inbound ? inbound : crypto.randomUUID();",
+    from: "        : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();",
+    to: "        : inbound ? inbound : crypto.randomUUID();",
   },
   {
     name: "telemetry reuses a malformed pre-set request ID",
     file: "telemetry.ts",
-    from: "      ? isWellFormedRequestId(preset) ? preset : crypto.randomUUID()",
-    to: "      ? (preset as string)",
+    from: "        ? isWellFormedRequestId(preset) ? preset : crypto.randomUUID()",
+    to: "        ? (preset as string)",
   },
   {
     name: "the audit name splitter collects segments with push again",
     file: "audit-event.ts",
     from: "      if (start >= 0) visit(key.slice(start, index).toLowerCase());",
     to: "      if (start >= 0) { const parts: string[] = []; parts.push(key.slice(start, index).toLowerCase()); if (parts.length) visit(parts[0]); }",
+  },
+  {
+    name: "telemetry forgets the ID it first chose for a response",
+    file: "telemetry.ts",
+    from: "      ? kept\n",
+    to: "      ? crypto.randomUUID()\n",
+  },
+  {
+    name: "telemetry never retains the ID it chose",
+    file: "telemetry.ts",
+    from: "  retainedRequestIds.set(res, id);\n",
+    to: "",
+  },
+  {
+    name: "requestId(res) reads res.locals over the retained ID",
+    file: "telemetry.ts",
+    from: "  if (kept !== undefined) return kept;\n",
+    to: "",
+  },
+  {
+    name: "auditCorrelationId trusts res.locals instead of the retained ID",
+    file: "audit-event.ts",
+    from: "  const id = retainedRequestId(res);",
+    to: "  const id = (res as { locals?: { requestId?: string } }).locals?.requestId;",
+  },
+  {
+    name: "auditCorrelationId accepts an ID changed after telemetry",
+    file: "audit-event.ts",
+    from: "  if (current !== undefined && current !== id) {",
+    to: "  if (false) {",
+  },
+  {
+    name: "the audit name splitter splits a plural s off an acronym (JWTs)",
+    file: "audit-event.ts",
+    from: " && next === \"lower\" && !pluralS)) {",
+    to: " && next === \"lower\")) {",
+  },
+  {
+    name: "the audit detail guard forgets bearers",
+    file: "audit-event.ts",
+    from: "\"bearer\", \"bearers\",",
+    to: "\"bearer\",",
+  },
+  {
+    name: "audit strings may hold NUL, lone surrogates or noncharacters",
+    file: "audit-event.ts",
+    from: "    if (UNSTORABLE.test(value)) throw unstorable(where);\n",
+    to: "",
+  },
+  {
+    name: "audit keys may hold NUL, lone surrogates or noncharacters",
+    file: "audit-event.ts",
+    from: "    if (UNSTORABLE.test(key)) throw unstorable(where);\n",
+    to: "",
+  },
+  {
+    name: "an omitted audit detail inherits Object.prototype",
+    file: "audit-event.ts",
+    from: "  if (raw === undefined && mode === \"create\") return Object.create(null);",
+    to: "  if (raw === undefined && mode === \"create\") return {};",
+  },
+  {
+    name: "audit lists may be Array subclasses",
+    file: "audit-event.ts",
+    from: "    if (Object.getPrototypeOf(value) !== Array.prototype) throw",
+    to: "    if (false) throw",
+  },
+  {
+    name: "the optional reason type refuses undefined (exactOptionalPropertyTypes)",
+    file: "audit-event.ts",
+    from: "  reason?: string | null | undefined;",
+    to: "  reason?: string | null;",
+  },
+  {
+    name: "the optional detail type refuses undefined (exactOptionalPropertyTypes)",
+    file: "audit-event.ts",
+    from: "  detail?: { readonly [key: string]: AuditJson } | undefined;",
+    to: "  detail?: { readonly [key: string]: AuditJson };",
+  },
+  {
+    name: "the optional location type refuses undefined (exactOptionalPropertyTypes)",
+    file: "audit-event.ts",
+    from: "location?: string | null | undefined };",
+    to: "location?: string | null };",
+  },
+  {
+    name: "the figure refusal no longer names the decimal-string range",
+    file: "audit-event.ts",
+    from: ", a decimal string only beyond +/-(2^53-1), null, or an object of named figures",
+    to: ", an exact decimal string, null, or an object of named figures",
+  },
+  {
+    name: "ALM is not a direction control in a reason (R3-2)",
+    file: "audit-event.ts",
+    from: "[\\u061c\\u200e",
+    to: "[\\u200e",
   },
 ];
 

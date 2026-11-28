@@ -10,7 +10,7 @@ import ts from "typescript";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-function diagnosticsFor(source) {
+function diagnosticsFor(source, extra = {}) {
   const file = path.join(root, "test", "__consumer__.ts");
   const options = {
     strict: true,
@@ -20,6 +20,7 @@ function diagnosticsFor(source) {
     moduleResolution: ts.ModuleResolutionKind.NodeNext,
     skipLibCheck: true,
     types: [],
+    ...extra,
   };
   const host = ts.createCompilerHost(options);
   const readFile = host.readFile.bind(host);
@@ -50,6 +51,24 @@ describe("the published types", () => {
         detail,
       });
     `);
+    assert.deepEqual(errors, []);
+  });
+
+  it("accepts explicit undefined optional fields under exactOptionalPropertyTypes", () => {
+    const errors = diagnosticsFor(`
+      import { auditValue, createAuditEvent } from "../dist/index.js";
+      createAuditEvent({
+        at: new Date(0),
+        actor: { kind: "person", id: "p" },
+        action: "x.set",
+        subject: { kind: "report", id: "1", location: undefined },
+        before: auditValue(1),
+        after: auditValue(2),
+        correlationId: "c",
+        reason: undefined,
+        detail: undefined,
+      });
+    `, { exactOptionalPropertyTypes: true });
     assert.deepEqual(errors, []);
   });
 

@@ -27,7 +27,7 @@
 import crypto from "node:crypto";
 import type { Response } from "express";
 
-import { isWellFormedRequestId, requestId } from "./telemetry.js";
+import { isWellFormedRequestId, retainedRequestId } from "./telemetry.js";
 
 /** The version of this shape. A stored event names it; a reader refuses any other. */
 export const AUDIT_EVENT_SHAPE = "mule.audit-event/1";
@@ -95,12 +95,12 @@ export interface AuditEventInput {
   at: Date;
   actor: { kind: "person" | "system"; id: string };
   action: string;
-  subject: { kind: string; id: string; location?: string | null };
+  subject: { kind: string; id: string; location?: string | null | undefined };
   before: AuditState;
   after: AuditState;
   correlationId: string;
-  reason?: string | null;
-  detail?: { readonly [key: string]: AuditJson };
+  reason?: string | null | undefined;
+  detail?: { readonly [key: string]: AuditJson } | undefined;
 }
 
 /**
@@ -130,14 +130,14 @@ const FIGURE_NAME = /^[a-z][A-Za-z0-9_]{0,63}$/;
 // so its length is bounded by the 64 KiB event budget, not by a digit cap.
 const DECIMAL = /^-?[1-9][0-9]*$/;
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
-// IDs refuse anything that is invisible, blank-looking or not a character:
-// controls (Cc), format characters (Cf: zero-width, bidi, BOM, soft hyphen,
-// tags), lone surrogates (Cs), line and paragraph separators (Zl, Zp),
-// Default_Ignorable_Code_Point (U+034F, U+115F, U+3164, U+FE0F, U+FFA0 ...),
-// noncharacters (U+FFFE, U+FFFF ...), and the blank braille pattern U+2800.
+// IDs refuse anything that is invisible or blank-looking: controls (Cc),
+// format characters (Cf: zero-width, bidi, BOM, soft hyphen, tags), line and
+// paragraph separators (Zl, Zp), Default_Ignorable_Code_Point (U+034F, U+115F,
+// U+3164, U+FE0F, U+FFA0 ...), and the blank braille pattern U+2800. Lone
+// surrogates and noncharacters are refused for every string (UNSTORABLE).
 // Leading and trailing whitespace is refused separately.
 const ID_FORBIDDEN =
-  /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}\u2800]/u;
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 // Reason text may carry tab, line feed, and carriage return only as part of
 // CRLF; nothing else below U+0020, nor DEL and the C1 controls.
 const REASON_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\r(?!\n)/;
@@ -146,6 +146,10 @@ const REASON_BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 // Every other format character (zero-width, BOM, soft hyphen, tags) and the
 // line and paragraph separators.
 const REASON_FORMAT = /[\p{Cf}\p{Zl}\p{Zp}]/u;
+// Text Postgres's jsonb cannot store, or stores wrongly: NUL, lone surrogates,
+// and the noncharacters (the same rule as IDs). Applied to every string and
+// key in an event.
+const UNSTORABLE = /[\u0000\p{Cs}\p{Noncharacter_Code_Point}]/u;
 // A backstop, not a personal-data filter: a detail key named like a secret is
 // refused, matched on whole name segments so `tipTokens` is not.
 // Plurals are refused too (`accessTokens`, `apiKeys`); `tipTokens` and
@@ -153,7 +157,7 @@ const REASON_FORMAT = /[\p{Cf}\p{Zl}\p{Zp}]/u;
 const SECRET_SEGMENTS = new Set([
   "token", "tokens", "secret", "secrets", "password", "passwords", "passwd", "credential",
   "credentials", "cookie", "cookies", "authorization", "session", "sessions", "jwt", "jwts",
-  "bearer", "apikey", "apikeys",
+  "bearer", "bearers", "apikey", "apikeys",
 ]);
 const SECRET_PAIRS = new Set([
   "api key", "api keys", "auth header", "auth headers", "raw json", "normalized json",
@@ -289,8 +293,8 @@ function isCanonicalInstant(value: string): boolean {
 
 /** The real figure. `auditValue(null)` is a missing figure, not an absent one. */
 export function auditValue(value: AuditFigure): AuditState {
-  const copy = snapshot(value, "An audit figure", 0, { left: MAX_EVENT_BYTES });
-  return deepFreeze({ kind: "value", value: figureOf(copy, "An audit figure") });
+  const copy = snapshot(value, "An audit value", 0, { left: MAX_EVENT_BYTES });
+  return deepFreeze({ kind: "value", value: figureOf(copy, "An audit value") });
 }
 
 /** Nothing on this side: before a create, or after a removal. */
@@ -326,14 +330,14 @@ function figureOf(raw: AuditJson, where: string): AuditFigure {
       }
       if (!isFigureNumber((raw as Record<string, AuditJson>)[name])) {
         throw new RangeError(
-          `${where} figure ${name} must be whole cents (a safe integer), an exact decimal string beyond the safe range, or null`,
+          `${where} figure ${name} must be whole units as a safe integer, a decimal string only beyond +/-(2^53-1), or null`,
         );
       }
     }
     return raw as { readonly [name: string]: AuditNumber };
   }
   throw new RangeError(
-    `${where} figure must be whole cents (a safe integer), an exact decimal string, null, or an object of those`,
+    `${where} must be a figure: whole units as a safe integer, a decimal string only beyond +/-(2^53-1), null, or an object of named figures`,
   );
 }
 
@@ -401,7 +405,7 @@ function reasonOf(raw: AuditJson | undefined): string | null {
 }
 
 function detailOf(raw: AuditJson | undefined, mode: Mode): { readonly [key: string]: AuditJson } {
-  if (raw === undefined && mode === "create") return {};
+  if (raw === undefined && mode === "create") return Object.create(null);
   if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) {
     throw new TypeError("An audit event's detail must be an object");
   }
@@ -472,7 +476,11 @@ function eachNameSegment(key: string, visit: (segment: string) => void): void {
     if (kind === "upper") {
       const previous = charKind(key.charCodeAt(index - 1));
       const next = index + 1 < key.length ? charKind(key.charCodeAt(index + 1)) : "other";
-      if (previous === "lower" || previous === "digit" || (previous === "upper" && next === "lower")) {
+      // `JWTs`, `SECRETs`: an upper-case run that ends in a plural "s" stays one segment.
+      const pluralS =
+        next === "lower" && key.charCodeAt(index + 1) === 115 &&
+        (index + 2 >= key.length || charKind(key.charCodeAt(index + 2)) !== "lower");
+      if (previous === "lower" || previous === "digit" || (previous === "upper" && next === "lower" && !pluralS)) {
         visit(key.slice(start, index).toLowerCase());
         start = index;
       }
@@ -553,7 +561,10 @@ function snapshot(
   if (depth > MAX_DEPTH) throw new RangeError(`${where} is nested too deeply`);
   if (value === null) return spend(budget, 4, value);
   if (typeof value === "boolean") return spend(budget, value ? 4 : 5, value);
-  if (typeof value === "string") return spend(budget, Buffer.byteLength(JSON.stringify(value), "utf8"), value);
+  if (typeof value === "string") {
+    if (UNSTORABLE.test(value)) throw unstorable(where);
+    return spend(budget, Buffer.byteLength(JSON.stringify(value), "utf8"), value);
+  }
   if (typeof value === "number") {
     if (!Number.isFinite(value) || Object.is(value, -0)) {
       throw new RangeError(`${where} must hold finite numbers, and not -0`);
@@ -562,6 +573,7 @@ function snapshot(
   }
   if (typeof value !== "object") throw new TypeError(`${where} must hold only JSON values`);
   if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype) throw new TypeError(`${where} must hold only plain lists`);
     const length = value.length;
     // Every entry is at least one byte, with a comma between entries.
     if (2 + Math.max(0, 2 * length - 1) > budget.left) throw tooLarge();
@@ -589,6 +601,7 @@ function snapshot(
   for (const key of keys) {
     if (typeof key === "symbol") throw new TypeError(`${where} must not have symbol keys`);
     if (key === "__proto__") throw new RangeError(`${where} must not carry a __proto__ key`);
+    if (UNSTORABLE.test(key)) throw unstorable(where);
     const item = ownData(value, key, where, false);
     if (item === undefined && optional.includes(key)) continue;
     spend(budget, Buffer.byteLength(JSON.stringify(key), "utf8") + 1, null);
@@ -622,6 +635,10 @@ function define(target: object, key: string, value: unknown): void {
   // A null-prototype descriptor: a polluted Object.prototype.get cannot turn it
   // into an accessor.
   Object.defineProperty(target, key, { __proto__: null, value, enumerable: true, writable: true, configurable: true } as PropertyDescriptor);
+}
+
+function unstorable(where: string): RangeError {
+  return new RangeError(`${where} must not contain NUL (a control character), lone surrogates or noncharacters`);
 }
 
 function tooLarge(): RangeError {
@@ -682,9 +699,21 @@ function onlyKeys(record: Record<string, AuditJson>, allowed: readonly string[],
  * for that request carries. Refuses when there is none rather than inventing
  * one, so a missing telemetry install shows up as a failed write in testing.
  * Scheduled work has no request; it passes its own run ID to the constructor.
+ *
+ * The ID is the one telemetry kept for this response, which the log line and
+ * the response header carry. If middleware registered after telemetry has since
+ * put a different ID on `res.locals.requestId`, the write is refused: the
+ * event must never name a request the log does not.
  */
 export function auditCorrelationId(res: Pick<Response, "locals"> | { locals?: unknown }): string {
-  const id = requestId(res as Response);
+  const id = retainedRequestId(res);
   if (!id) throw new RangeError("No request ID on this response; install request telemetry before the routes");
+  const current: unknown = (res as { locals?: { requestId?: unknown } }).locals?.requestId;
+  if (current !== undefined && current !== id) {
+    throw new RangeError(
+      "res.locals.requestId was changed after request telemetry ran; set it in middleware registered " +
+        "before installRequestTelemetry, so the audit event cannot disagree with the log",
+    );
+  }
   return id;
 }

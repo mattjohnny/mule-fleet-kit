@@ -25,6 +25,8 @@ export declare function logEvent(level: LogLevel, event: string, fields?: Record
  * can be joined to its `http_request` line.
  */
 export declare function requestId(res: Response): string | undefined;
+/** The ID request telemetry chose for this response, if it has run. */
+export declare function retainedRequestId(res: unknown): string | undefined;
 export declare function isWellFormedRequestId(value: unknown): value is string;
 /**
  * Ensure request-scoped middleware shares one response-local correlation id.
@@ -39,6 +41,10 @@ export declare function isWellFormedRequestId(value: unknown): value is string;
  * server put it there (Period Report's `installTrustedRequestId` issues one, so
  * a caller cannot choose the ID its money writes are recorded under). It is
  * held to the same rule: a malformed pre-set ID is replaced by a minted UUID.
+ *
+ * The first ID chosen for a response is kept for that response: a second call
+ * (caller attribution, then request telemetry, or telemetry installed twice)
+ * returns it again, whatever `res.locals` holds by then.
  */
 export declare function ensureRequestId(req: Request, res: Response): string;
 /** Replace secret-looking path segments with `:id`. */

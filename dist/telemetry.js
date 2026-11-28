@@ -136,8 +136,19 @@ export function logEvent(level, event, fields = {}) {
  * can be joined to its `http_request` line.
  */
 export function requestId(res) {
+    const kept = retainedRequestId(res);
+    if (kept !== undefined)
+        return kept;
     const value = res.locals?.requestId;
     return typeof value === "string" ? value : undefined;
+}
+// The ID ensureRequestId first chose for each response. Middleware may later
+// replace `res.locals` or change `res.locals.requestId`; the log line and the
+// header keep this one, and audit events are refused if the two disagree.
+const retainedRequestIds = new WeakMap();
+/** The ID request telemetry chose for this response, if it has run. */
+export function retainedRequestId(res) {
+    return typeof res === "object" && res !== null ? retainedRequestIds.get(res) : undefined;
 }
 /**
  * A request ID the fleet accepts: 1 to 200 visible ASCII characters. Audit
@@ -161,13 +172,21 @@ export function isWellFormedRequestId(value) {
  * server put it there (Period Report's `installTrustedRequestId` issues one, so
  * a caller cannot choose the ID its money writes are recorded under). It is
  * held to the same rule: a malformed pre-set ID is replaced by a minted UUID.
+ *
+ * The first ID chosen for a response is kept for that response: a second call
+ * (caller attribution, then request telemetry, or telemetry installed twice)
+ * returns it again, whatever `res.locals` holds by then.
  */
 export function ensureRequestId(req, res) {
+    const kept = retainedRequestIds.get(res);
     const preset = res.locals?.requestId;
     const inbound = req.get("x-request-id");
-    const id = preset !== undefined
-        ? isWellFormedRequestId(preset) ? preset : crypto.randomUUID()
-        : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();
+    const id = kept !== undefined
+        ? kept
+        : preset !== undefined
+            ? isWellFormedRequestId(preset) ? preset : crypto.randomUUID()
+            : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();
+    retainedRequestIds.set(res, id);
     res.setHeader("X-Request-ID", id);
     res.locals.requestId = id;
     return id;

@@ -14,8 +14,10 @@ npm install github:mattjohnny/mule-fleet-kit#v0.6.0
 
 **v0.6.0**, released 2026-11-28, adds the [audit-event shape](#audit-events)
 and keeps only well-formed request IDs. **Every app moved to v0.6.0**,
-whether or not it adopts the audit shape (Matt, 2026-11-28, a one-off
-fleet-wide move). The floor is fleet-docs
+whether or not it adopts the audit shape (Matt, 2026-11-28). Every kit
+release now goes to every app within a week (fleet-docs
+[`standards.md`](https://github.com/mattjohnny/mule-fleet-docs/blob/main/standards.md) #18,
+Matt, 2026-12-05). The floor is fleet-docs
 [`roster.md`](https://github.com/mattjohnny/mule-fleet-docs/blob/main/roster.md#shared-libraries--version-matrix).
 **v0.5.0**, released 2026-11-07, added
 the [business calendar](#business-calendar). See the

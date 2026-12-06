@@ -85,11 +85,19 @@ async function record(run) {
  * concatenated as Buffers before decoding so a multi-byte character (the em dash
  * in the 500 sentence) cannot be split across two reads.
  */
-function request(targetPort, path, { method = "GET", headers = {}, body = "" } = {}) {
+function request(targetPort, path, { method = "GET", headers = {}, body = "", deadlineMs } = {}) {
   return new Promise((resolve) => {
     const socket = net.connect(targetPort, "127.0.0.1");
     const chunks = [];
     let socketError;
+    // A response the server never ends is closed from this side at the
+    // deadline and reported as `timedOut`, so the test fails on an assertion
+    // and leaves no open socket behind for the next test.
+    let timedOut = false;
+    const timer = deadlineMs === undefined ? undefined : setTimeout(() => {
+      timedOut = true;
+      socket.destroy();
+    }, deadlineMs);
     socket.on("connect", () => {
       const head = [`${method} ${path} HTTP/1.1`, "Host: test", "Connection: close"];
       for (const [key, value] of Object.entries(headers)) head.push(`${key}: ${value}`);
@@ -101,6 +109,7 @@ function request(targetPort, path, { method = "GET", headers = {}, body = "" } =
       socketError = error;
     });
     socket.on("close", () => {
+      clearTimeout(timer);
       const raw = Buffer.concat(chunks).toString("utf8");
       const at = raw.indexOf("\r\n\r\n");
       const head = at === -1 ? raw : raw.slice(0, at);
@@ -115,6 +124,7 @@ function request(targetPort, path, { method = "GET", headers = {}, body = "" } =
         body: at === -1 ? "" : raw.slice(at + 4),
         raw,
         socketError,
+        timedOut,
       });
     });
   });
@@ -335,5 +345,195 @@ describe("composed with installErrorTelemetry", () => {
     assert.equal(result.status, 418);
     assert.deepEqual(JSON.parse(result.body), { error: "the app answered this one" });
     assert.ok(!result.raw.includes(HOUSE_500), "the terminal handler overrode the app");
+  });
+});
+
+// --- onHeadersSent: the app's hook on the destroy path (0.7.0) ----------------
+//
+// An app that tracks per-request work for graceful drain (accountability,
+// rollout, quarterly and portal call `completeTrackedRequestWork(res)` here
+// today) needs the handler to call back BEFORE the socket goes. The suite
+// below runs against a second real Express server whose hook records what it
+// saw, and proves the four things the hook must never get wrong: it runs only
+// on the headers-sent path, it runs before `res.destroy()`, nothing it throws
+// or rejects leaves the handler, and nothing it throws is logged.
+
+const HOOK_THROWN = "hook-failure wage-row mj@otherbird.com sk-live-hook-77";
+
+describe("onHeadersSent", () => {
+  let hookPort;
+  let hookServer;
+  let hookMode = "record";
+  let calls = [];
+  // Promises the async hook returned, each already given its own catch so the
+  // test process never sees an unhandled rejection whatever the kit does.
+  const returned = [];
+
+  before(async () => {
+    const app = express();
+    installRequestTelemetry(app);
+    app.get("/stream-then-fail", (_req, res, next) => {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.write(PARTIAL_BODY, () => {
+        setTimeout(() => next(new Error(THROWN)), 25);
+      });
+    });
+    app.get("/throw-plain", () => {
+      throw new Error(THROWN);
+    });
+    installErrorTelemetry(app);
+    installTerminalErrorHandler(app, {
+      onHeadersSent(res) {
+        calls.push({
+          headersSent: res.headersSent,
+          destroyed: res.destroyed,
+          socketDestroyed: res.socket?.destroyed ?? null,
+          argIsResponse: typeof res.setHeader === "function" && typeof res.destroy === "function",
+        });
+        if (hookMode === "throw") throw new Error(HOOK_THROWN);
+        if (hookMode === "throw-non-error") throw { message: HOOK_THROWN };
+        if (hookMode === "reject") {
+          const promise = Promise.reject(new Error(HOOK_THROWN));
+          promise.catch(() => {});
+          returned.push(promise);
+          return promise;
+        }
+        if (hookMode === "reject-thenable") {
+          return { then: (_resolve, reject) => setImmediate(() => reject(new Error(HOOK_THROWN))) };
+        }
+        return undefined;
+      },
+    });
+    hookServer = app.listen(0, "127.0.0.1");
+    await once(hookServer, "listening");
+    hookPort = hookServer.address().port;
+  });
+
+  // closeAllConnections: a mutant that leaves a socket open must fail its
+  // assertion and let the file exit, not hang it until the harness kills it.
+  after(() => {
+    hookServer?.closeAllConnections();
+    hookServer?.close();
+  });
+
+  // A response the handler failed to destroy never closes; give it a deadline
+  // and report that as an assertion, not as a hung test.
+  function requestWithDeadline(path, ms = 2_000) {
+    return request(hookPort, path, { deadlineMs: ms });
+  }
+
+  function assertDestroyedMidStream(result) {
+    assert.ok(!result.timedOut, "the socket was not destroyed: the response never closed");
+    assert.ok(result.raw.startsWith("HTTP/1.1 200"), "the head had already gone out");
+    assert.ok(result.raw.includes(PARTIAL_BODY), "the rows already written reached the client");
+    assert.ok(!result.raw.endsWith("0\r\n\r\n"), "a destroyed response must not terminate cleanly");
+    assert.ok(!result.raw.includes(HOUSE_500), "a second status/body cannot be sent");
+  }
+
+  function assertOnlyJsonOnStderr(rawErr) {
+    for (const line of rawErr) {
+      if (line.trim() === "") continue;
+      assert.ok(line.startsWith("{"), `something printed to stderr outside this package's format: ${line}`);
+    }
+  }
+
+  it("is called once, with the response, before the socket is destroyed", async () => {
+    hookMode = "record";
+    calls = [];
+    const { result, rawErr } = await record(() => requestWithDeadline("/stream-then-fail"));
+
+    assertDestroyedMidStream(result);
+    assert.equal(calls.length, 1, "the hook runs exactly once on the headers-sent path");
+    assert.equal(calls[0].argIsResponse, true, "the hook is given the response");
+    assert.equal(calls[0].headersSent, true);
+    assert.equal(calls[0].destroyed, false, "the hook must run BEFORE res.destroy()");
+    assert.equal(calls[0].socketDestroyed, false, "the socket must still be open when the hook runs");
+    assertOnlyJsonOnStderr(rawErr);
+  });
+
+  it("is not called when the headers have not been sent", async () => {
+    hookMode = "record";
+    calls = [];
+    const { result } = await record(() => requestWithDeadline("/throw-plain"));
+
+    assert.equal(result.status, 500);
+    assert.equal(result.body, JSON.stringify({ error: HOUSE_500 }));
+    assert.equal(calls.length, 0, "a response that can still be answered is not the hook's business");
+  });
+
+  for (const mode of ["throw", "throw-non-error", "reject", "reject-thenable"]) {
+    it(`a hook that fails (${mode}) cannot escape the handler, and the socket is still destroyed`, async () => {
+      hookMode = mode;
+      calls = [];
+      const { result, rawOut, rawErr, lines } = await record(() => requestWithDeadline("/stream-then-fail"));
+
+      assert.equal(calls.length, 1);
+      assertDestroyedMidStream(result);
+      // A throw that escaped would reach Express's default handler, which
+      // prints a stack to stderr: a non-JSON line.
+      assertOnlyJsonOnStderr(rawErr);
+
+      const failures = lines.filter((line) => line.event === "terminal_error_hook_failed");
+      assert.equal(failures.length, 1, "the hook's failure is reported once, under a fixed name");
+      const [failure] = failures;
+      assert.equal(failure.level, "error");
+      const allowed = new Set(["timestamp", "level", "event", "build", "service_id", "instance_id", "request_id"]);
+      for (const key of Object.keys(failure)) {
+        assert.ok(allowed.has(key), `the hook-failure line carries an unexpected field: ${key}`);
+      }
+      assert.equal(typeof failure.request_id, "string", "the line names the request");
+
+      // Nothing the hook threw is written anywhere, in any form.
+      const everything = [...rawOut, ...rawErr].join("\n") + result.raw;
+      assert.ok(!everything.includes(HOOK_THROWN), "the hook's error message was logged or sent");
+      assert.ok(!everything.includes("    at "), "a stack frame was logged or sent");
+    });
+  }
+
+  it("the server keeps serving after a hook failed", async () => {
+    hookMode = "throw";
+    await record(() => requestWithDeadline("/stream-then-fail"));
+    hookMode = "record";
+    calls = [];
+    const { result } = await record(() => requestWithDeadline("/stream-then-fail"));
+    assertDestroyedMidStream(result);
+    assert.equal(calls.length, 1);
+  });
+});
+
+describe("installTerminalErrorHandler options", () => {
+  it("refuses an onHeadersSent that is not a function, at install time", () => {
+    for (const bad of ["completeTrackedRequestWork", 42, {}, null]) {
+      assert.throws(
+        () => installTerminalErrorHandler(express(), { onHeadersSent: bad }),
+        TypeError,
+        `accepted ${JSON.stringify(bad)}`,
+      );
+    }
+  });
+
+  it("with {} or an undefined hook, the headers-sent path is v0.6.0's: destroy, nothing logged", async () => {
+    for (const options of [undefined, {}, { onHeadersSent: undefined }]) {
+      const app = express();
+      app.get("/stream-then-fail", (_req, res, next) => {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.write(PARTIAL_BODY, () => setTimeout(() => next(new Error(THROWN)), 25));
+      });
+      installTerminalErrorHandler(app, options);
+      const plain = app.listen(0, "127.0.0.1");
+      await once(plain, "listening");
+      try {
+        const { result, rawOut, rawErr } = await record(() =>
+          request(plain.address().port, "/stream-then-fail", { deadlineMs: 2_000 }));
+        assert.ok(!result.timedOut, `${JSON.stringify(options)}: the socket was not destroyed`);
+        assert.ok(result.raw.startsWith("HTTP/1.1 200"));
+        assert.ok(!result.raw.endsWith("0\r\n\r\n"), `${JSON.stringify(options)}: not destroyed`);
+        assert.deepEqual([...rawOut, ...rawErr].filter((line) => line.trim() !== ""), [],
+          `${JSON.stringify(options)}: the handler wrote a line`);
+      } finally {
+        plain.closeAllConnections();
+        plain.close();
+      }
+    }
   });
 });

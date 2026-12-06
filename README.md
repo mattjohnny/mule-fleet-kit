@@ -9,10 +9,17 @@ its routes, thresholds, roles, and responses.
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.6.0
+npm install github:mattjohnny/mule-fleet-kit#v0.7.0
 ```
 
-**v0.6.0**, released 2026-11-28, adds the [audit-event shape](#audit-events)
+**v0.7.0** adds two exports and changes none: an
+[`onHeadersSent` hook](#releasing-per-request-work-onheaderssent) on the
+terminal error handler, so an app can release its drain token before a broken
+response's socket is destroyed, and
+[`businessDayBounds(day)`](#business-calendar), the instants a business day
+covers. `installTerminalErrorHandler(app)` with no options behaves exactly as
+in v0.6.0.
+**v0.6.0**, released 2026-11-28, added the [audit-event shape](#audit-events)
 and keeps only well-formed request IDs. **Every app moved to v0.6.0**,
 whether or not it adopts the audit shape (Matt, 2026-11-28). Every kit
 release now goes to every app within a week (fleet-docs
@@ -154,9 +161,10 @@ The status is the same one `installErrorTelemetry` logged, from the same
 function — so the line in the log source and the answer the caller received can
 never describe different incidents.
 
-**It never logs.** `installErrorTelemetry` logged this error one middleware ago,
-hygienically; a second line here could only add the part that must not be
-emitted.
+**It never logs the error.** `installErrorTelemetry` logged this error one
+middleware ago, hygienically; a second line here could only add the part that
+must not be emitted. (Its one line, `terminal_error_hook_failed`, is about the
+app's own hook, below, and carries nothing from either error.)
 
 **It never emits `error.message` or `error.stack` — not even for a 4xx.** A 4xx
 feels safe to explain, and that is the trap: `express.json()` rejects a malformed
@@ -177,6 +185,32 @@ cluster 4) rather than a fourteenth line to add to fourteen bootstraps.
 
 An app that wants to keep its own terminal handler simply does not call this;
 everything above it in the order is unaffected.
+
+#### Releasing per-request work: `onHeadersSent`
+
+An app that counts in-flight requests for graceful shutdown (standard #21)
+must release a request's drain token when its handler chain settles. On the
+headers-sent path the handler destroys the socket, so the app passes a hook
+the handler calls first:
+
+```ts
+installTerminalErrorHandler(app, {
+  onHeadersSent: (res) => completeTrackedRequestWork(res),
+});
+```
+
+- It runs **only** when the headers were already sent, **immediately before**
+  `res.destroy()`, once per failed request. A response that can still be
+  answered gets the house JSON and never calls the hook.
+- It is given the response, not the error.
+- **Nothing it does escapes the handler.** If it throws, or returns a promise
+  or thenable that rejects, the handler writes one `terminal_error_hook_failed`
+  line (level `error`, with `request_id` and nothing read from the failure) and
+  still destroys the socket.
+- A hook that is not a function is refused with a `TypeError` when the
+  handler is installed.
+- Why the kit calls back into the app here:
+  [fleet-docs ADR 0003](https://github.com/mattjohnny/mule-fleet-docs/blob/main/docs/adr/0003-terminal-handler-calls-back-on-headers-sent.md).
 
 ### Background jobs
 
@@ -215,9 +249,12 @@ day-one standard 6, not yet Toronto weeks, quarters or location reportability). 
 only: the confirmed fiscal-year dates are data an app stores and passes in.
 
 ```ts
-import { addWeek53, businessDayOf, periodOf, prefillFiscalYear } from "@mule/fleet-kit";
+import { addWeek53, businessDayBounds, businessDayOf, periodOf, prefillFiscalYear } from "@mule/fleet-kit";
 
 businessDayOf(new Date("2026-10-13T05:30:00Z")); // "2026-10-12": 1:30 a.m. is Monday's trading day
+
+businessDayBounds("2026-10-31");
+// { start: 2026-10-31T08:00:00.000Z, end: 2026-11-01T09:00:00.000Z }: 4 a.m. EDT to 4 a.m. EST, 25 hours
 
 const fy2027 = prefillFiscalYear("2026-10-13");
 // { fiscalYear: 2027, periods: [{ period: 1, start: "2026-10-13", end: "2026-11-09" }, ...
@@ -232,6 +269,11 @@ periodOf("2026-11-07", [fy2027]); // { fiscalYear: 2027, period: 1, start: "2026
   `YYYY-MM-DD` it starts on. `businessDayOf` takes a `Date` or epoch
   milliseconds. The day is 23 hours long when clocks go forward and 25 when
   they go back.
+- **`businessDayBounds(day)`** is its inverse: the instants `[start, end)` the
+  business day covers, as two new `Date`s. Every instant from `start` up to
+  `end` belongs to `day`; `end` is the next day's `start`. Each boundary is
+  found by reading Toronto's wall clock, never by taking four hours off an
+  instant. It takes 1000-01-01 to 9999-12-30.
 - **`prefillFiscalYear(p1Start)`** gives thirteen straight 28-day periods,
   Tuesday to Monday, 364 days, from a Tuesday. The year is named by the calendar
   year its P13 ends in. It refuses a start that is not a Tuesday.
@@ -401,6 +443,7 @@ await inTransaction(pool, async (client) => {
 | `job_started` / `job_finished` | info | `runTrackedJob` |
 | `job_failed` | error | `runTrackedJob`, then re-thrown |
 | `heartbeat_ping_failed` | warn | the ping failed; the heartbeat itself is the alert |
+| `terminal_error_hook_failed` | error | the app's `onHeadersSent` hook threw or rejected; the socket was still destroyed |
 
 Every line carries `timestamp`, `level`, `event`, `build`, `service_id` and
 `instance_id`, and a caller field cannot overwrite any of them — a colliding key

@@ -5,6 +5,29 @@ export type BusinessDay = string;
  * sale or a punch after midnight belongs to the day before.
  */
 export declare function businessDayOf(instant: Date | number): BusinessDay;
+/** The instants a business day covers: `start` inclusive, `end` exclusive. */
+export interface BusinessDayBounds {
+    /** 4 a.m. Toronto time on the business day's own date. */
+    readonly start: Date;
+    /** 4 a.m. Toronto time on the next calendar date: the next business day's start. */
+    readonly end: Date;
+}
+/**
+ * The instants a business day covers, `[start, end)`: 4 a.m. Toronto time on
+ * the day's own date up to 4 a.m. Toronto time on the next date. The exact
+ * inverse of {@link businessDayOf}: every instant in the window belongs to
+ * `day`, and `end` belongs to the next business day. The window is 24 hours
+ * except across a daylight-saving change, when it is 23 (March) or 25
+ * (November) hours long.
+ *
+ * Each boundary is found by reading Toronto's wall clock, never by taking
+ * four hours off an instant, and each call returns new `Date` objects.
+ *
+ * Takes 1000-01-01 to 9999-12-30: four-digit years, and an `end` that is
+ * itself a four-digit business day. (Before year 100, `Date.UTC` reads a year
+ * as 19xx, so `businessDayOf` cannot name those days to invert them.)
+ */
+export declare function businessDayBounds(day: BusinessDay): BusinessDayBounds;
 /** One period: its number in the fiscal year and its first and last business days. */
 export interface Period {
     readonly period: number;

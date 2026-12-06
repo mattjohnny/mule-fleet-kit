@@ -13,6 +13,13 @@
 //   ... your own error handlers, if any ...
 //   installTerminalErrorHandler(app);       // LAST — it answers the caller
 //
+// An app that tracks per-request work for graceful drain passes a hook the
+// handler calls before destroying a response that had already started:
+//
+//   installTerminalErrorHandler(app, {
+//     onHeadersSent: (res) => completeTrackedRequestWork(res),
+//   });
+//
 // An app that wants to keep its own terminal handler just does not make the
 // last call; everything above it is unaffected.
 //
@@ -35,8 +42,8 @@
 //     correlationId: auditCorrelationId(res) });
 export { buildSha, installRequestTelemetry, isWellFormedRequestId, logEvent, redactPath, requestId, startRuntimeTelemetry, } from "./telemetry.js";
 export { errorFields, errorSite, installErrorTelemetry, installProcessErrorHandlers, safeErrorName, } from "./errors.js";
-export { installTerminalErrorHandler } from "./terminal-error.js";
+export { installTerminalErrorHandler, } from "./terminal-error.js";
 export { pingHeartbeat, runTrackedJob, } from "./jobs.js";
-export { addWeek53, businessDayOf, periodOf, prefillFiscalYear, } from "./calendar.js";
+export { addWeek53, businessDayBounds, businessDayOf, periodOf, prefillFiscalYear, } from "./calendar.js";
 export { installRenderCallerAttribution, } from "./caller-attribution.js";
 export { AUDIT_EVENT_SHAPE, AUDIT_NONE, auditCorrelationId, auditHash, auditValue, canonicalAuditJson, createAuditEvent, readAuditEvent, } from "./audit-event.js";

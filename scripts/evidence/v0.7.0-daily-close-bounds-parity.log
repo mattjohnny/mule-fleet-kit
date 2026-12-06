@@ -1,0 +1,4 @@
+# 2026-12-06T14:24:23Z node v22.23.5; kit 454cbcd (dist as committed); daily-close d8dad1d10a055800c99352fe379c65e0d2827b97 src/business-date.ts
+# node --experimental-strip-types scripts/compare-daily-close-bounds.mjs ../mule-daily-close/src/business-date.ts
+compared=113514 differences=0 not_inverse=0 window_hours={"23":262,"24":112989,"25":262,"23.70777777777778":1}
+exit=0

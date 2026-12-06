@@ -9,14 +9,59 @@
 // Deriving a status separately from the one the log line recorded, so the
 // incident in the log source is not the incident the caller experienced.
 //
-// NOTHING IS LOGGED FROM THIS FILE. `installErrorTelemetry` logged this exact
-// error one middleware ago, hygienically — an allow-listed name plus a code
-// location. A second line here could only add the part that must never be
-// emitted, and two lines per failure is how a log source stops being read.
+// NOTHING ABOUT THE ERROR IS LOGGED FROM THIS FILE. `installErrorTelemetry`
+// logged this exact error one middleware ago, hygienically — an allow-listed
+// name plus a code location. A second line here could only add the part that
+// must never be emitted, and two lines per failure is how a log source stops
+// being read. The one line this file can write is about the app's own
+// `onHeadersSent` hook failing, and it is a fixed event name with the request
+// ID: nothing read from the hook's error (standard #17; fleet-docs ADR 0003).
 //
 // So this brick's whole job is: decide the status, say one of three fixed
 // sentences, and never let the error reach Express's default handler.
 import { intendedStatus } from "./errors.js";
+import { logEvent, requestId } from "./telemetry.js";
+// The hook's failure, said once with a fixed name. The thrown value is never
+// read: not its message, not its name, not its stack. Logging itself is
+// guarded too, so nothing a hook does can escape the terminal handler.
+function reportHookFailure(res) {
+    try {
+        let id;
+        try {
+            id = requestId(res);
+        }
+        catch {
+            id = undefined;
+        }
+        logEvent("error", "terminal_error_hook_failed", id === undefined ? {} : { request_id: id });
+    }
+    catch {
+        // A broken stderr cannot be reported anywhere; destroying the socket still matters more.
+    }
+}
+// Run the app's hook so that nothing it does — a throw, a rejected promise, a
+// hostile thenable — leaves this function.
+function runHeadersSentHook(hook, res) {
+    let returned;
+    try {
+        returned = hook(res);
+    }
+    catch {
+        reportHookFailure(res);
+        return;
+    }
+    if ((typeof returned === "object" || typeof returned === "function") && returned !== null) {
+        try {
+            const then = returned.then;
+            if (typeof then === "function") {
+                then.call(returned, undefined, () => reportHookFailure(res));
+            }
+        }
+        catch {
+            reportHookFailure(res);
+        }
+    }
+}
 /**
  * The only three things this fleet says to a caller about a failed request.
  *
@@ -72,11 +117,22 @@ function houseMessage(status) {
  * past every guarantee this package makes. Destroying the socket is the honest
  * outcome: the client gets a truncated response and knows the body is
  * incomplete, which is true, and nothing leaks on the way out.
+ *
+ * `options.onHeadersSent(res)` runs in that branch only, immediately before
+ * `res.destroy()`, so an app can release its per-request drain token there
+ * (see {@link TerminalErrorHandlerOptions}). With no options the handler is
+ * exactly the v0.6.0 one.
  */
-export function installTerminalErrorHandler(app) {
+export function installTerminalErrorHandler(app, options) {
+    const onHeadersSent = options?.onHeadersSent;
+    if (onHeadersSent !== undefined && typeof onHeadersSent !== "function") {
+        throw new TypeError("installTerminalErrorHandler: onHeadersSent must be a function");
+    }
     app.disable("x-powered-by");
     app.use((error, _req, res, _next) => {
         if (res.headersSent) {
+            if (onHeadersSent !== undefined)
+                runHeadersSentHook(onHeadersSent, res);
             res.destroy();
             return;
         }

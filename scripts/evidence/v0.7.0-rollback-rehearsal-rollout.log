@@ -1,0 +1,30 @@
+# rollback rehearsal: mule-rollout 7d3f81b8359b28e2167d6942592ca611c5e21a85, 2026-12-06T14:24:49Z, node v22.23.5
+## 1. as shipped (v0.6.0)
+npm ci exit=0
+mule-fleet-kit.git#2cdc6b4c90d01ca2732676acc3a5d8ba16574655
+0.6.0
+## 2. bump to the v0.7.0 candidate dfe9caf
+install exit=0
+mule-fleet-kit.git#dfe9caf382eaff9bc3b13560f89f9c09e00225c1
+0.7.0
+businessDayBounds: function
+typecheck exit=0
+test exit=1
+# tests 564
+# pass 562
+# fail 2
+## 3. roll back: re-pin v0.6.0
+install exit=0
+mule-fleet-kit.git#2cdc6b4c90d01ca2732676acc3a5d8ba16574655
+    "@mule/fleet-kit": "github:mattjohnny/mule-fleet-kit#v0.6.0",
+0.6.0
+businessDayBounds: undefined
+typecheck exit=0
+test exit=0
+# tests 564
+# pass 564
+# fail 0
+lockfile byte-identical to rollout main after rollback
+## the two step-2 failures (expected: Rollout's exact-pin ratchet pins v0.6.0)
+not ok 78 - package.json pins @mule/fleet-kit to the exact v0.6.0 tag
+not ok 79 - package-lock.json resolves @mule/fleet-kit to the v0.6.0 tag commit

@@ -28,7 +28,7 @@ function it(name, body) {
   });
 }
 
-import { addWeek53, businessDayOf, periodOf, prefillFiscalYear } from "../dist/index.js";
+import { addWeek53, businessDayBounds, businessDayOf, periodOf, prefillFiscalYear } from "../dist/index.js";
 
 // --- an oracle that knows nothing about Intl ---------------------------------
 
@@ -175,6 +175,137 @@ describe("business day: 4 a.m. to 4 a.m. Toronto time", () => {
     const other = [...lengths].filter(([day]) => day !== "2026-03-07" && day !== "2026-10-31");
     assert.ok(other.length > 360);
     for (const [day, hours] of other) assert.equal(hours, 24, day);
+  });
+});
+
+// --- a business day's instants (0.7.0) ---------------------------------------
+
+// 4 a.m. Toronto on `day`, from the written rule above and no Intl: 4 a.m.
+// wall time is 09:00Z in standard time and 08:00Z in daylight time. Toronto's
+// changes happen at 2 a.m., so 4 a.m. is never skipped or repeated.
+function oracleStart(day) {
+  const wall = Date.parse(`${day}T04:00:00Z`);
+  const est = wall + 5 * HOUR;
+  return torontoOffsetHours(est) === -5 ? est : wall + 4 * HOUR;
+}
+const nextDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
+const previousDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) - DAY).toISOString().slice(0, 10);
+
+describe("business day bounds: the instants a business day covers", () => {
+  it("an ordinary winter and summer day: 4 a.m. EST is 09:00Z, 4 a.m. EDT is 08:00Z", () => {
+    const winter = businessDayBounds("2026-01-14");
+    assert.equal(winter.start.toISOString(), "2026-01-14T09:00:00.000Z");
+    assert.equal(winter.end.toISOString(), "2026-01-15T09:00:00.000Z");
+    const summer = businessDayBounds("2026-07-14");
+    assert.equal(summer.start.toISOString(), "2026-07-14T08:00:00.000Z");
+    assert.equal(summer.end.toISOString(), "2026-07-15T08:00:00.000Z");
+  });
+
+  it("the spring change: Sat Mar 7, 2026's business day is 23 hours", () => {
+    const { start, end } = businessDayBounds("2026-03-07");
+    assert.equal(start.toISOString(), "2026-03-07T09:00:00.000Z"); // 4:00 EST
+    assert.equal(end.toISOString(), "2026-03-08T08:00:00.000Z"); // 4:00 EDT
+    assert.equal((end - start) / HOUR, 23);
+  });
+
+  it("the fall change: Sat Oct 31, 2026's business day is 25 hours", () => {
+    const { start, end } = businessDayBounds("2026-10-31");
+    assert.equal(start.toISOString(), "2026-10-31T08:00:00.000Z"); // 4:00 EDT
+    assert.equal(end.toISOString(), "2026-11-01T09:00:00.000Z"); // 4:00 EST
+    assert.equal((end - start) / HOUR, 25);
+  });
+
+  it("the Sundays of the changes are ordinary 24-hour days", () => {
+    for (const day of ["2026-03-08", "2026-11-01"]) {
+      const { start, end } = businessDayBounds(day);
+      assert.equal((end - start) / HOUR, 24, day);
+    }
+  });
+
+  it("across a year end: Dec 31, 2026 runs to 4 a.m. on Jan 1, 2027", () => {
+    const last = businessDayBounds("2026-12-31");
+    const first = businessDayBounds("2027-01-01");
+    assert.equal(last.start.toISOString(), "2026-12-31T09:00:00.000Z");
+    assert.equal(last.end.toISOString(), "2027-01-01T09:00:00.000Z");
+    assert.equal(first.start.getTime(), last.end.getTime());
+    assert.equal(businessDayOf(last.end.getTime() - 1), "2026-12-31");
+    assert.equal(businessDayOf(last.end), "2027-01-01");
+  });
+
+  it("reads the wall clock to the second: before 1895 Toronto kept local mean time (UTC-5:17:32)", () => {
+    // Not a fleet date, but the one place a solver that reads only the hour,
+    // or assumes a whole-hour offset, gives a different instant.
+    const { start, end } = businessDayBounds("1890-06-02");
+    assert.equal(start.toISOString(), "1890-06-02T09:17:32.000Z");
+    assert.equal(end.toISOString(), "1890-06-03T09:17:32.000Z");
+    assert.equal(businessDayOf(start), "1890-06-02");
+    assert.equal(businessDayOf(start.getTime() - 1), "1890-06-01");
+  });
+
+  it("property: every day 2007-2060 matches the written rule and inverts businessDayOf", () => {
+    const next = random(20261206);
+    for (let ms = Date.parse("2007-01-01T00:00:00Z"); ms <= Date.parse("2060-12-31T00:00:00Z"); ms += DAY) {
+      const day = new Date(ms).toISOString().slice(0, 10);
+      const { start, end } = businessDayBounds(day);
+      assert.equal(start.getTime(), oracleStart(day), `${day} start`);
+      assert.equal(end.getTime(), oracleStart(nextDay(day)), `${day} end`);
+      // [start, end) is exactly the day: its edges and random instants inside.
+      assert.equal(businessDayOf(start), day, `${day}: start belongs to the day`);
+      assert.equal(businessDayOf(end.getTime() - 1), day, `${day}: the last millisecond belongs to the day`);
+      assert.equal(businessDayOf(end), nextDay(day), `${day}: end belongs to the next day`);
+      assert.equal(businessDayOf(start.getTime() - 1), previousDay(day), `${day}: before start is the day before`);
+      for (let i = 0; i < 4; i += 1) {
+        const inside = start.getTime() + Math.floor(next() * (end - start));
+        assert.equal(businessDayOf(inside), day, `${day}: ${new Date(inside).toISOString()}`);
+      }
+    }
+  });
+
+  it("property: every minute of both DST-change business days maps back, 2007-2060", () => {
+    for (let year = 2007; year <= 2060; year += 1) {
+      for (const sunday of [nthSunday(year, 2, 2), nthSunday(year, 10, 1)]) {
+        const saturday = new Date(sunday - DAY).toISOString().slice(0, 10);
+        const { start, end } = businessDayBounds(saturday);
+        assert.equal((end - start) / HOUR, new Date(sunday).getUTCMonth() === 2 ? 23 : 25, saturday);
+        for (let ms = start.getTime(); ms < end.getTime(); ms += 60_000) {
+          assert.equal(businessDayOf(ms), saturday, new Date(ms).toISOString());
+        }
+        assert.equal(businessDayOf(end), nextDay(saturday), `${saturday} end`);
+      }
+    }
+  });
+
+  it("property: consecutive days tile time with no gap or overlap, 2007-2060", () => {
+    let previousEnd = null;
+    for (let ms = Date.parse("2007-01-01T00:00:00Z"); ms <= Date.parse("2060-12-31T00:00:00Z"); ms += DAY) {
+      const { start, end } = businessDayBounds(new Date(ms).toISOString().slice(0, 10));
+      if (previousEnd !== null) assert.equal(start.getTime(), previousEnd);
+      previousEnd = end.getTime();
+    }
+  });
+
+  it("answers new, frozen bounds each call", () => {
+    const first = businessDayBounds("2026-01-14");
+    assert.ok(Object.isFrozen(first));
+    first.start.setTime(0);
+    assert.equal(businessDayBounds("2026-01-14").start.toISOString(), "2026-01-14T09:00:00.000Z");
+  });
+
+  test("refuses a day that is not a real YYYY-MM-DD date", () => {
+    for (const bad of ["2026-02-30", "2026-1-14", "20260114", "2026-01-14T00:00:00Z", ""]) {
+      assert.throws(() => businessDayBounds(bad), RangeError, bad);
+    }
+    for (const bad of [undefined, null, 20260114, new Date("2026-01-14")]) {
+      assert.throws(() => businessDayBounds(bad), TypeError, String(bad));
+    }
+  });
+
+  test("takes 1000-01-01 to 9999-12-30 and refuses the days either side", () => {
+    assert.equal(businessDayOf(businessDayBounds("1000-01-01").start), "1000-01-01");
+    assert.equal(businessDayOf(businessDayBounds("9999-12-30").end), "9999-12-31");
+    assert.throws(() => businessDayBounds("0999-12-31"), RangeError);
+    assert.throws(() => businessDayBounds("0050-06-01"), RangeError);
+    assert.throws(() => businessDayBounds("9999-12-31"), RangeError);
   });
 });
 

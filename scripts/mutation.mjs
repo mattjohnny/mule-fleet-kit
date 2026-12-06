@@ -94,7 +94,7 @@ const MUTATIONS = [
   {
     name: "the terminal handler answers over a response that already started",
     file: "terminal-error.ts",
-    from: "    if (res.headersSent) {\n      res.destroy();\n      return;\n    }\n\n",
+    from: "    if (res.headersSent) {\n      if (onHeadersSent !== undefined) runHeadersSentHook(onHeadersSent, res);\n      res.destroy();\n      return;\n    }\n\n",
     to: "",
   },
   {
@@ -111,6 +111,61 @@ const MUTATIONS = [
       "function intendedStatus(_error: unknown, res: Response): number {\n" +
       "  return res.statusCode >= 400 ? res.statusCode : 500;\n" +
       "}",
+  },
+  // --- 0.7.0: onHeadersSent (fleet-kit-to-standard ticket 08) ---
+  {
+    name: "the terminal handler never calls onHeadersSent (drain token leaks)",
+    file: "terminal-error.ts",
+    from: "      if (onHeadersSent !== undefined) runHeadersSentHook(onHeadersSent, res);\n",
+    to: "",
+  },
+  {
+    name: "onHeadersSent runs after the socket is destroyed, not before",
+    file: "terminal-error.ts",
+    from: "      if (onHeadersSent !== undefined) runHeadersSentHook(onHeadersSent, res);\n      res.destroy();",
+    to: "      res.destroy();\n      if (onHeadersSent !== undefined) runHeadersSentHook(onHeadersSent, res);",
+  },
+  {
+    name: "onHeadersSent also runs for a response that can still be answered",
+    file: "terminal-error.ts",
+    from: "    if (res.headersSent) {\n      if (onHeadersSent !== undefined) runHeadersSentHook(onHeadersSent, res);\n",
+    to: "    if (onHeadersSent !== undefined) runHeadersSentHook(onHeadersSent, res);\n    if (res.headersSent) {\n",
+  },
+  {
+    name: "a throwing onHeadersSent escapes the terminal handler",
+    file: "terminal-error.ts",
+    from: "  try {\n    returned = hook(res);\n  } catch {\n    reportHookFailure(res);\n    return;\n  }",
+    to: "  returned = hook(res);",
+  },
+  {
+    name: "a throwing onHeadersSent leaves the socket open",
+    file: "terminal-error.ts",
+    from: "      if (onHeadersSent !== undefined) runHeadersSentHook(onHeadersSent, res);\n      res.destroy();",
+    to: "      if (onHeadersSent !== undefined) {\n        try { onHeadersSent(res); } catch { reportHookFailure(res); return; }\n      }\n      res.destroy();",
+  },
+  {
+    name: "a throwing onHeadersSent is logged with its message (the leak)",
+    file: "terminal-error.ts",
+    from: "  } catch {\n    reportHookFailure(res);\n    return;\n  }",
+    to: "  } catch (hookError) {\n    logEvent(\"error\", \"terminal_error_hook_failed\", { request_id: requestId(res), error_message: String((hookError as Error)?.message) });\n    return;\n  }",
+  },
+  {
+    name: "a throwing onHeadersSent is swallowed without a line",
+    file: "terminal-error.ts",
+    from: "    logEvent(\"error\", \"terminal_error_hook_failed\", id === undefined ? {} : { request_id: id });",
+    to: "    void id;",
+  },
+  {
+    name: "an onHeadersSent that returns a rejected promise is not watched",
+    file: "terminal-error.ts",
+    from: "        then.call(returned, undefined, () => reportHookFailure(res));",
+    to: "        void then;",
+  },
+  {
+    name: "a non-function onHeadersSent is accepted at install",
+    file: "terminal-error.ts",
+    from: "  if (onHeadersSent !== undefined && typeof onHeadersSent !== \"function\") {",
+    to: "  if (false) {",
   },
   {
     name: "logEvent throws on unserializable values",
@@ -334,8 +389,8 @@ const MUTATIONS = [
   {
     name: "the business day ignores daylight time (fixed EST)",
     file: "calendar.ts",
-    from: "  timeZone: ZONE,",
-    to: '  timeZone: "Etc/GMT+5",',
+    from: "const torontoParts = new Intl.DateTimeFormat(\"en-CA\", {\n  timeZone: ZONE,",
+    to: "const torontoParts = new Intl.DateTimeFormat(\"en-CA\", {\n  timeZone: \"Etc/GMT+5\",",
   },
   {
     name: "a pre-filled period ends a day late (29 days, overlapping the next)",
@@ -403,6 +458,61 @@ const MUTATIONS = [
     file: "calendar.ts",
     from: "    periods: Object.freeze(periods.map(({ period, start, end }) => Object.freeze({ period, start, end }))),",
     to: "    periods: Object.freeze(periods),",
+  },
+  // --- 0.7.0: businessDayBounds (fleet-kit-to-standard ticket 08) ---
+  {
+    name: "a business day's end is its start plus 24 hours (ignores DST)",
+    file: "calendar.ts",
+    from: "  return Object.freeze({ start: new Date(start), end: new Date(end) });",
+    to: "  return Object.freeze({ start: new Date(start), end: new Date(start + DAY_MS) });",
+  },
+  {
+    name: "a business day starts at 4 a.m. EST all year (fixed offset, not the wall clock)",
+    file: "calendar.ts",
+    from: "  const start = torontoWallClock(midnight + BOUNDARY_HOUR * HOUR_MS);",
+    to: "  const start = midnight + BOUNDARY_HOUR * HOUR_MS + 5 * HOUR_MS;",
+  },
+  {
+    name: "the bounds solver stops after one correction and does not check it",
+    file: "calendar.ts",
+    from: "const SOLVE_STEPS = 4;",
+    to: "const SOLVE_STEPS = 1;",
+    extra: {
+      from: "  throw new RangeError(\"businessDayBounds: Toronto has no single 4 a.m. on that date\");",
+      to: "  return guess;",
+    },
+  },
+  {
+    name: "the bounds solver reads only the hour (whole-hour offsets assumed)",
+    file: "calendar.ts",
+    from: "  wall.setUTCHours(Number(parts.hour), Number(parts.minute), Number(parts.second), 0);",
+    to: "  wall.setUTCHours(Number(parts.hour), 0, 0, 0);",
+    extra: {
+      from: "    if (read === wall) return guess;",
+      to: "    if (read === wall || step === SOLVE_STEPS - 1) return guess;",
+    },
+  },
+  {
+    name: "a business day's start is one millisecond late (not inclusive)",
+    file: "calendar.ts",
+    from: "  return Object.freeze({ start: new Date(start), end: new Date(end) });",
+    to: "  return Object.freeze({ start: new Date(start + 1), end: new Date(end) });",
+  },
+  {
+    name: "businessDayBounds accepts days outside 1000-01-01 to 9999-12-30",
+    file: "calendar.ts",
+    from: "  if (midnight < FIRST_BOUNDED_DAY || midnight > LAST_BOUNDED_DAY) {",
+    to: "  if (false) {",
+  },
+  {
+    name: "businessDayBounds shares one cached result between calls",
+    file: "calendar.ts",
+    from: "export function businessDayBounds(day: BusinessDay): BusinessDayBounds {\n",
+    to: "const boundsCache = new Map<string, BusinessDayBounds>();\nexport function businessDayBounds(day: BusinessDay): BusinessDayBounds {\n  const cached = boundsCache.get(day);\n  if (cached) return cached;\n",
+    extra: {
+      from: "  return Object.freeze({ start: new Date(start), end: new Date(end) });",
+      to: "  const result = Object.freeze({ start: new Date(start), end: new Date(end) });\n  boundsCache.set(day, result);\n  return result;",
+    },
   },
   {
     name: "a fiscal year with a gap or overlap between periods is accepted",
@@ -984,6 +1094,14 @@ fs.mkdirSync(evidence, { recursive: true });
 assert.equal(fs.readdirSync(evidence).length, 0, "mutation evidence directory must be empty");
 const sha256 = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const save = (name, value) => fs.writeFileSync(path.join(evidence, name), JSON.stringify(value, null, 2) + "\n");
+// MULE_MUTATION_ONLY re-runs a sample, for a checker: comma-separated 1-based
+// mutant numbers (as in the evidence names, mutation-07) or name substrings.
+// The baseline, restoration and summary checks are the same; success then
+// means every SELECTED mutant was killed, and the summary says it was a sample.
+const only = (process.env.MULE_MUTATION_ONLY ?? "").split(",").map((term) => term.trim()).filter(Boolean);
+const SELECTED = [...MUTATIONS.entries()].filter(([index, mutation]) => only.length === 0
+  || only.some((term) => (/^\d+$/.test(term) ? Number(term) === index + 1 : mutation.name.includes(term))));
+assert.ok(SELECTED.length > 0, "MULE_MUTATION_ONLY selected no mutants");
 const originals = new Map([...new Set(MUTATIONS.map((mutation) => mutation.file))]
   .map((name) => [file(name), fs.readFileSync(file(name))]));
 const emitted = new Map(fs.readdirSync(path.join(root, "dist"))
@@ -1066,7 +1184,7 @@ save("original-hashes.json", Object.fromEntries([...originals].map(([name, bytes
 try {
   baseline = suite("baseline");
   assert.equal(baseline.outcome, "survived", `baseline must pass: ${baseline.reason}`);
-  for (const [index, mutation] of MUTATIONS.entries()) {
+  for (const [index, mutation] of SELECTED) {
     restore();
     const name = `mutation-${String(index + 1).padStart(2, "0")}`;
     const target = file(mutation.file);
@@ -1118,9 +1236,9 @@ try {
 }
 const killed = results.filter((result) => result.outcome === "killed").length;
 const success = !fatalError && baseline?.outcome === "survived" && completed
-  && results.length === MUTATIONS.length && killed === MUTATIONS.length;
-save("summary.json", { success, total: MUTATIONS.length, killed, baseline, restoredBuild, fatalError, results });
-console.log(`\n${killed}/${MUTATIONS.length} assertion-backed kills. Evidence: ${evidence}`);
+  && results.length === SELECTED.length && killed === SELECTED.length;
+save("summary.json", { success, total: SELECTED.length, of: MUTATIONS.length, sample: only.length > 0 ? only : null, killed, baseline, restoredBuild, fatalError, results });
+console.log(`\n${killed}/${SELECTED.length} assertion-backed kills${only.length > 0 ? ` (sample of ${MUTATIONS.length})` : ""}. Evidence: ${evidence}`);
 if (!success) {
   for (const result of results.filter((result) => result.outcome !== "killed")) {
     console.error(`${result.outcome}: ${result.name}: ${result.reason}`);

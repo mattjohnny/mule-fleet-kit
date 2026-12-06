@@ -1,0 +1,1377 @@
+{
+ "success": true,
+ "total": 171,
+ "of": 171,
+ "sample": null,
+ "killed": 171,
+ "results": [
+  {
+   "evidence": "mutation-01",
+   "name": "errorSite reads the message as well as the stack (the data leak)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "4c4879fa75a4f6ca7e02fb81a954435de8b476328587382b6ff4ae674ee84b31",
+   "restoredHash": "0fc9b3c24a71b8e7a478ad344f63a57a1efc33612930c2bf451b8340f6b90e80"
+  },
+  {
+   "evidence": "mutation-02",
+   "name": "errorSite accepts any line, not just frames (forgeable site)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "eb8eb0d2628c785c62b5ba56461fabf3fb5dee2aa74d881d671fc2025442f5fd",
+   "restoredHash": "0fc9b3c24a71b8e7a478ad344f63a57a1efc33612930c2bf451b8340f6b90e80"
+  },
+  {
+   "evidence": "mutation-03",
+   "name": "crash ownership is decided by listener count again (nobody exits)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "1fad0daf0ddbfb84a06d1c7d4e3e3da2e7989ee9865a481dcf93ce5c9e474309",
+   "restoredHash": "0fc9b3c24a71b8e7a478ad344f63a57a1efc33612930c2bf451b8340f6b90e80"
+  },
+  {
+   "evidence": "mutation-04",
+   "name": "installProcessErrorHandlers is no longer idempotent",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "229671e246a660c6bc1620efaf1e58f2ebfc1e721b2d3cc2f0e93b14e6e24126",
+   "restoredHash": "0fc9b3c24a71b8e7a478ad344f63a57a1efc33612930c2bf451b8340f6b90e80"
+  },
+  {
+   "evidence": "mutation-05",
+   "name": "error status is always 500",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "541c6c67073139ca8055c873026fcb914a9c66b3c8ad1c8ddb48c269602a895e",
+   "restoredHash": "0fc9b3c24a71b8e7a478ad344f63a57a1efc33612930c2bf451b8340f6b90e80"
+  },
+  {
+   "evidence": "mutation-06",
+   "name": "error level ignores the status (every 4xx is level:error)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "c5b22d8eb61f80bde9d351d7fbf73a38dd48c97263623c14eb1957da5b6e7a92",
+   "restoredHash": "0fc9b3c24a71b8e7a478ad344f63a57a1efc33612930c2bf451b8340f6b90e80"
+  },
+  {
+   "evidence": "mutation-07",
+   "name": "safeErrorName rejects every app error class",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "f090ac51de8ba9ea32ed1e4ba0085a17a931bb87115cd2361b062bbc7e34eae7",
+   "restoredHash": "0fc9b3c24a71b8e7a478ad344f63a57a1efc33612930c2bf451b8340f6b90e80"
+  },
+  {
+   "evidence": "mutation-08",
+   "name": "errorFields reads a hostile name before its safety boundary",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "cb4aa67b51320ca43bc1b47fcfc8cfe716aaabcda33243254b1b1dd2bf30af3a",
+   "restoredHash": "0fc9b3c24a71b8e7a478ad344f63a57a1efc33612930c2bf451b8340f6b90e80"
+  },
+  {
+   "evidence": "mutation-09",
+   "name": "the terminal handler puts the error in the response body (the leak)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "da6e02e6660f030def94423f26d3c55893b0636509c163a41dc99dbc456ad857",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-10",
+   "name": "the terminal handler answers 500 for everything",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "be233c13a31f31dca5a03d3bafa707e76cb88a9a2b659ddbd7f57db1c9e3efa7",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-11",
+   "name": "the terminal handler answers over a response that already started",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "1fc9848542c542f114d3766c157311405ec7820ee99e09c304d3e58a9937aff5",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-12",
+   "name": "the framework fingerprint is advertised again",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "cd121088586d959ccac77b21b3277997945da18388824332fcf9ea738becb8a5",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-13",
+   "name": "the terminal handler derives its own status (answered drifts from logged)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "24eeb5e0809be66666cb672611653bd966acf01e166bfc86f7c08f1f9e523b5a",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-14",
+   "name": "the terminal handler never calls onHeadersSent (drain token leaks)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "c48b9f1b3de03bd14f23197016e3227330b96eb0b681b4ce43c97353d38cb357",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-15",
+   "name": "onHeadersSent runs after the socket is destroyed, not before",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "684a9a312997ed655e2ec736734540a9882b6ab7444747abb2a6ed0e247d1494",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-16",
+   "name": "onHeadersSent also runs for a response that can still be answered",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5c48b437ee20d9257b378989c8b2b447f89f1f889551c8ed43c99a626f3c2b45",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-17",
+   "name": "a throwing onHeadersSent escapes the terminal handler",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "b84fedd655441d3b64495a28873967867fb5a880c9166581bdfb315f11c4b527",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-18",
+   "name": "a throwing onHeadersSent leaves the socket open",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "9fc5962e1f69e77e6fc22a4318501ea2056ac58c00d7fe902e0f1fafa374d561",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-19",
+   "name": "a throwing onHeadersSent is logged with its message (the leak)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "c43c7952623d4eafbd9a470fb11b9facdf9eb180850f9636b9fd40df073c0370",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-20",
+   "name": "a throwing onHeadersSent is swallowed without a line",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "c9868b5e36d5fb38a8ded251b0152b758d93d28b42d6c697fe211d6645681f0c",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-21",
+   "name": "an onHeadersSent that returns a rejected promise is not watched",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "0ec583622590f07fa901a6ebf886b84972827732f0da91c8bc9a322c8792671f",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-22",
+   "name": "a non-function onHeadersSent is accepted at install",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "7f4c3b059948855ebc202319adc2ed857f71487c45004b3c09a1aaafc6a302f0",
+   "restoredHash": "dd1aed54e63c6a77ba2babb9611001cad306cbb4423284f413fdfe899725cf70"
+  },
+  {
+   "evidence": "mutation-23",
+   "name": "logEvent throws on unserializable values",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "90e4c8eb5a4632b5d8be4d734d741c7fb4fb242c5bde021b6425298a28e92b09",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-24",
+   "name": "caller fields can overwrite the envelope",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "96ecf0050ea92468126b9608d15cd00c4a55649c0750c50878774538c8e62d2f",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-25",
+   "name": "warn goes to stdout",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "cd54402505330a71064747404e7026fdba616f5c9cbe862fd31709b9ffafb47d",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-26",
+   "name": "successful health checks are logged again (the 98% noise)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "a5e29ca9930886daaac57cfedaefc57f9b0f2dd4daf97a236bf88810cc2cc3f5",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-27",
+   "name": "a failing health check is silently dropped",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "314f01032697371f1c86b94023521519a923f40b8ee3de0737a1cc86cadaf23b",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-28",
+   "name": "aborted requests are not logged",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "b49e5d7e7bc0fa3eb76fc8381e0c407c037d7d9d46d3c12ea0d11aa0d55961c3",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-29",
+   "name": "aborted requests are not flagged as aborted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "f36a8cced5e06e05618e754c60d089fe4fc21d67b8104abdbdf2249a36968946",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-30",
+   "name": "the request id header is not set",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "4ce7432d49c21ca4387fef1dacbdcb9acf6fab91477a744d7741beecdd0c796c",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-31",
+   "name": "an inbound request id is ignored",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "b61a2940e67acf50f08dbd52603660f5160b8ec47d0351fb01c99c454081ec7d",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-32",
+   "name": "request telemetry replaces an earlier probe correlation id",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "e801b17f06b27fa92d748b5e216a4b553e7e3782b6d1cddd8934a4f6db80fd69",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-33",
+   "name": "one request logs two lines",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "9b8037d5ba97ebccd085b65d951392d703d9bc37d218a59198ed44904ea45856",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-34",
+   "name": "the heartbeat is pinged even when the job failed",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "3150f6c1183cbc79bc9b3ae7dfa2a711e090302e703b0dd85e873b236ff23c5d",
+   "restoredHash": "959ebde1bbda930b48ed2859edddc78e89e95a3b497cfb12a8e94ba03b8f6bf2"
+  },
+  {
+   "evidence": "mutation-35",
+   "name": "path secrets are no longer redacted (capability tokens in logs)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "86b669925c32a96b70244afde1b40ff6eef4f76b501b4e0006847d025c394554",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-36",
+   "name": "redactPath eats ordinary readable paths",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "154b9ba4a1a441dd5fa2bde4e58ee8429d7be6b35d484ca5d3749c45b0d40328",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-37",
+   "name": "the heartbeat sends GET instead of POST",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "4fbfc0f72d6e86a8893b37202abe7cf1a6c99a07c0045a95520f094e40b1204f",
+   "restoredHash": "959ebde1bbda930b48ed2859edddc78e89e95a3b497cfb12a8e94ba03b8f6bf2"
+  },
+  {
+   "evidence": "mutation-38",
+   "name": "pingHeartbeat can reject",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "cf80867e79c1a24380684efa3abc610dbfd41d1b612bf36f469377ec7b764735",
+   "restoredHash": "959ebde1bbda930b48ed2859edddc78e89e95a3b497cfb12a8e94ba03b8f6bf2"
+  },
+  {
+   "evidence": "mutation-39",
+   "name": "runTrackedJob swallows the job's error instead of re-throwing",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "9d06265acc5b845cebebe41018bb2248939309e86ba36d797aa60813aa33bfd3",
+   "restoredHash": "959ebde1bbda930b48ed2859edddc78e89e95a3b497cfb12a8e94ba03b8f6bf2"
+  },
+  {
+   "evidence": "mutation-40",
+   "name": "Render trusts a caller-prepended forwarding hop",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "88352f1d7b5237c430b07deb3fb2034cca1b51c6df67f6c8262f3353bcf2fdc1",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-41",
+   "name": "caller addresses bypass maintained normalization",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "7bdcc48347c9024d2050ef8b14421ac810bd561ac8f787a69f975958e64f61a9",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-42",
+   "name": "missing caller addresses split into random buckets",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "accfd07f3bb14b2efb8471819d6e0edffcb6d0b1ffbda4c53305e17d9d96ddf3",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-43",
+   "name": "conflicting proxy configuration is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "a68696d6054b95121bebee85b3cd8ee057f62755b227f6e43a52449eaaf13aeb",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-44",
+   "name": "an exactly empty probe credential crashes startup again (D23)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "68789ff444524151b77b9b7c417aae49803a37ed4f5a687fbe62c0d741265a29",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-45",
+   "name": "the valid 32-character probe credential boundary is rejected",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "ad106fb51c640fda75a5aa4d1c4eae1b990b510b6db441eb9ee4285ad8af4710",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-46",
+   "name": "configured probe credentials no longer trim surrounding whitespace",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "2fce818690dfadc52b6a087abb10c181e7910a45ccc45a2b3b3442b0d7e27149",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-47",
+   "name": "an unsafe probe credential is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "ec19efd60c6dee938a912af46432e0c50c7cc2e4ae80b20fcb89fa860615b510",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-48",
+   "name": "the missing probe credential warning is suppressed",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "32867da97863ba811c311de812dde96204aee13d943b30dd90099441a14c7d3d",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-49",
+   "name": "a same-length incorrect probe credential is authorized",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "55bc92d48a1f53985a848e79b60cacb0525b4f7ba66db259bb1bc4710b479e26",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-50",
+   "name": "authorized probe telemetry leaks the selected caller address",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "42ab1b8f187d22da5992491808e64c54f8f49a4a0e19121c24a9b56428cfa7f6",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-51",
+   "name": "authorized probe telemetry cannot correlate to its request",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "01f4082f06049ff5483ddbb97c7e86bb3ae32ad28618cc66f0a4c8f3f18e7c98",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-52",
+   "name": "authorized probe telemetry accepts an unbounded forwarding chain",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "8a3f5a06cf2a6af86d955f82a77fcb239f1735bdb10a34f2b9e08db2be3598f7",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-53",
+   "name": "installer-only apps cannot produce authorized probe evidence",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "f79c25cbde61b2ade2c798f54f1b3e1e694b5ad45e77233e92d70d2703354b6b",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-54",
+   "name": "probe authorization is revealed by the request-id response header",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "c86820d7ecc6a4cffd9375076dd7165ba8072b7368ba21ade2771da4b5058604",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-55",
+   "name": "caller-key consumers collapse every caller into one limiter bucket",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "1d99b14d848878a54719c40d2f40025ead6a8c952e5ab602f9e33dbe37dd2ced",
+   "restoredHash": "57ce32452519ebfb1fa8eceb12c673d5d2e4d43cfa1fe31a82cdf2133423865e"
+  },
+  {
+   "evidence": "mutation-56",
+   "name": "the business day turns over at 3 a.m., not 4 a.m.",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "d6d76e8790474b21bcde75307aa72dd659ef0b89968a0249efea4668534937f1",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-57",
+   "name": "4 a.m. exactly still counts as the day before",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "1592a486675ef3c7985adf3961dd91ad948ff7f4fa43c8c280d0ec5f63337a14",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-58",
+   "name": "the business day ignores daylight time (fixed EST)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "4921a85f3573daf05a12e23fd0fc7e31cda30496273a64cf7bd0925d5903276c",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-59",
+   "name": "a pre-filled period ends a day late (29 days, overlapping the next)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "7799c0a67a64ecabe53ed4a7a9d37637ffdf8eb3a62036b9ff5eb644f7e74803",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-60",
+   "name": "a fiscal year can be pre-filled from a day that is not a Tuesday",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "0f1406e181b2f15a1d988a09dd7b7194f08c4aa7d0d90916bd5b26cc35252cf1",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-61",
+   "name": "a fiscal year is named by the year it starts in",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "6dce6cbc12a1aa6c642eca336a3b2d000147a9ee8b3aad3f2a88435f2a8a3e2e",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-62",
+   "name": "a business day that is not a real date is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "32b875a452945e21de1270f0a41fc3b99e73a880c7f40cf71c391e795d44d46d",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-63",
+   "name": "the 53rd week adds six days, not seven",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "77a8de677c7d3bf79cc2312ab57eab77f84321904893de46373984697cb37000",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-64",
+   "name": "the 53rd week moves every period, not only P13's end",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "0a309724a6e50ecc75e091481d1311c44026e010d714f1765fe377cefc865a9f",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-65",
+   "name": "a 53rd week can be added twice",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "97fd7a1116ab02aa90b3fc32b94164169c71e82432f9d9a5bf01ef7b8b633564",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-66",
+   "name": "a period's last Monday belongs to the next period",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5ae96178d075cf720ec739f40831854ed25a2506cb723d8f84eb015656a704c5",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-67",
+   "name": "a calendar with overlapping fiscal years is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "2122a03f3c58a050bc35eb637fa575593edd542660afd38833ab659cb36e9b25",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-68",
+   "name": "a stored fiscal year with the wrong name is answered as-is",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "0853dbfbf883d88624705932098d7179fa54e167fca2130510b07459fe80aa2e",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-69",
+   "name": "a new fiscal year shares the caller's period objects",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "cda58e3885fca81a3062e9763d4fc43c3ff1e294ce4e35c6736a4e78788eed39",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-70",
+   "name": "a business day's end is its start plus 24 hours (ignores DST)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "37713bedb6de65e000d3e673119c4654ae0a1ac47d56b165a07435c985fedcbf",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-71",
+   "name": "a business day starts at 4 a.m. EST all year (fixed offset, not the wall clock)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "826c538ec2c18cd4c5e0496ef702bf287124cf767c37b0d55da6a64aeaf3f3b4",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-72",
+   "name": "the bounds solver stops after one correction and does not check it",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "17f23b65851c5bf66c393e6681d61c44b03fc4759c82c298db7f5a7279bd3468",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-73",
+   "name": "the bounds solver reads only the hour (whole-hour offsets assumed)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "9f3902f54160b08bcefbd5261a68dd2d755bd2ea24e00edb4991bf42ae1c6c95",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-74",
+   "name": "a business day's start is one millisecond late (not inclusive)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "f8069b58c49ccd7a9a839e430991255ad031bd9049f4ae451d9b72ded2da765d",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-75",
+   "name": "businessDayBounds accepts days outside 1000-01-01 to 9999-12-30",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "12f725054d67fa2e2e1129ce2edf2e8e2aaf88cdb90358177bc8b384508cd3ad",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-76",
+   "name": "businessDayBounds shares one cached result between calls",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "025822c4e2eb62874b67a56aab24ef9c98398c2d3e1a3757a284f5f8e89ec604",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-77",
+   "name": "a fiscal year with a gap or overlap between periods is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "ec46f22e2d6d48c42cb9b9b7d8e6377fcd6c396ccbbf151b95d40da1430f5ca9",
+   "restoredHash": "d3002d229ff6859a09ccb017a96fd5aafa1dc1b548eff83b3fbbfc7b946acc8b"
+  },
+  {
+   "evidence": "mutation-78",
+   "name": "the audit constructor reads the clock instead of the time it is given",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "672d10c4fe28a0a10e3d76f5dec9f1a59936078135d7947c191333097129e05a",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-79",
+   "name": "the audit time comes from the caller's own getTime",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "cc3447199966448b3149200c085b7d8afd6fe537d6ebaba37240affd52bbb367",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-80",
+   "name": "an audit time outside four-digit years is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "ed3b7f7371649e78fda3505fd0234960374dca4fb7a3362b5a3f1431181e5597",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-81",
+   "name": "readAuditEvent accepts a stored time outside four-digit years",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "12e866add51fe30791e19d714d8db59323b310fe6ad0ecebea0ab57f417c9dc2",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-82",
+   "name": "readAuditEvent accepts a stored time before 1970 (N6)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "83cbd8f9f151586b6fb15459f8f6372951c07076ceb9781cdf838cb5c1aaa0ee",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-83",
+   "name": "an audit actor of any kind is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "9b1f48cd63abd25dfa691fd67e39445018d6a6a356e533db4fc537aeb129afc2",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-84",
+   "name": "an audit action is not checked",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "ba321f7c7107c64b3e1a6371f626f96c4559823107dc5e7cca53447ecd424291",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-85",
+   "name": "an audit location may be upper case or carry dots and underscores (M3)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "4bd94fc810bd5ac7c4298a41fea6b33ed87eabdf12d2161ec3dd590d5b487f48",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-86",
+   "name": "an audit action or subject kind may be upper case (M3)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5a2ecff714c15f385ca7d9aa6cc2c6904c86b131c253fbcdb5fe91a9d36f7b30",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-87",
+   "name": "an audit event that records no figure on either side is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "c402c29d24fce66d30faf2f523d2d88d14bbc808bed6ed266e162dfe1c5d401c",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-88",
+   "name": "an audit correlation ID of any text is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "6997b5036f72269b2fc6cc5a80ec8a7ef79a9b0290884110642ae17278b77f26",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-89",
+   "name": "audit IDs may carry C1, zero-width, bidi or separator characters",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5795115ac732ada8f6a55de91eb8d17f455e8afec43096d81cdf524b3e5a0fb4",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-90",
+   "name": "audit IDs may carry default-ignorable or blank braille characters",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "2979faad94ed0112e597559d9b566d1ff7fd548bd5329899f0b67e3c838e97d0",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-91",
+   "name": "audit IDs may start or end with whitespace",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "e81208e403702f2830e7cf5c4eeccf2240823b7f32122e0a2ccbc135e93104e1",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-92",
+   "name": "audit IDs may be twice as long (M2)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "7aaf8cc07147955995434fe46d360065cfaa434fe327c2d137dc254df1fa1ab3",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-93",
+   "name": "an audit figure may be a fraction or an unsafe integer",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "d3408106222ef5d513867088ed41cf2af0091ba1fec50e71ad14f2f9d47e4d62",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-94",
+   "name": "an audit figure string may have leading zeros",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "fbbbc2f67c730114d4c74117c09f3310c363b6c82134a6da3e33ce7cc0963be3",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-95",
+   "name": "an audit figure string may hold a safe integer (two stored forms)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "69682752bdd61cf6131d18555a0167582ca1a4028dfa9745065c0456f71ebd2b",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-96",
+   "name": "audit JSON may carry -0",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "43e79b7ee011203c6bf154d3b53c249085e39f9bb0306aa07a863684568c022a",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-97",
+   "name": "a hash stands in for an audit figure",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "ade80ad9b46b1c8618e2aa9bcb51bb4c968196168fccc0cde9815e2821a46e48",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-98",
+   "name": "named audit figures are not checked",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "d3aa68ecdc85c22acc00edeac74256d3f0e44041419bcd0d56a1fb1ac2055c45",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-99",
+   "name": "an empty audit figure object is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "ca0ec9608775a3484334492d81525f9b7c7211e2f3fe685e6f76be7868337cc5",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-100",
+   "name": "an audit figure name is not checked",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "b5883f7c83a98fd001bb9539f10c1f4a1b3f52cb6be60941808b6e21598a1a26",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-101",
+   "name": "an audit figure name may start upper case (N7)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "11a3a59899cc09068e32566ce47d47b681420cbf7d1dcf813e520bd438b639be",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-102",
+   "name": "audit JSON may hold a Date or class instance",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "bf0260d76a0c65af33181a6f52b0d1846a45db05304a47bfc984c0e68a80edc5",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-103",
+   "name": "the audit snapshot reads through getters",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "6ca6709e308b308956fa43d2d8979e2d045e82edcbf2c87a4d5ee88eac8b4415",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-104",
+   "name": "the audit snapshot trusts an inherited descriptor value",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "8ee26d1a5dfcc4facbcab3afcc91ec4c768176c7f2cc6e56d31c85aeba08e7c9",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-105",
+   "name": "the audit snapshot reads hidden properties",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "14b39156b6fb028d633a1a503997557ffd3f1288a38f43128c29de6774c5191f",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-106",
+   "name": "the audit snapshot ignores symbol and hidden keys",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "912df8450a8bd11897e79eb1328b54505ea309a720d9851582980b9a3e2371d2",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-107",
+   "name": "the audit snapshot writes through prototype setters",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "e4b30e4bd480afb1c157377e47b50a95b52c2644a861778b6b22648a551521f8",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-108",
+   "name": "the audit snapshot's descriptor inherits a polluted get",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "0cdf9323efd1823f84adf1e7dfbed73b56970d5ddc2ef559f35f96ec7e7b4247",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-109",
+   "name": "audit copies inherit Object.prototype",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "effa023f044e13e6553e19e932b8e63776ff31d71c26d6d6f1a3f9915c3c85a0",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-110",
+   "name": "the audit snapshot accepts a __proto__ key",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "d678c0d243b4e84937f34aa003e31580f064443ce427322fa6b45747d1409602",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-111",
+   "name": "an audit list may carry named properties",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "98e29c2fe847919f0e03fa0f03f9905d53d2fd34f265001408357f843b88ef8e",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-112",
+   "name": "audit JSON nesting is unbounded",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "d82444595a43447315dbe0b0d2cf34190001acdd7dac1745d7ed453083fc5f5e",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-113",
+   "name": "the audit snapshot shares the caller's objects",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "0804ae00b46c67e5116f5d12f138f567712750e8eab85a03232dfc747e6a5216",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-114",
+   "name": "an audit input may be a class instance",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "2ce2dd9412dfe3d1e5773e3bac594286fb53b19779c58e48221383a5bdc7eb50",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-115",
+   "name": "an audit input may carry an unknown field",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "962615f634b8f0508aebf77e4c37c846019469a70e4c4b22fd0a05c2db89c1f2",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-116",
+   "name": "an audit list is read before its size is checked",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "7efc8971c6fcebe40557411cb0293324b8a908fbfb4c380f179c0249d714365c",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-117",
+   "name": "an audit object is read before its size is checked",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "6e16a4fd9eb5410b4953552c65160a6964621bec405f20f6e9915cb0795ab88b",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-118",
+   "name": "the audit budget counts every number as one byte",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "b04de05c46700c183aa09e44188060448268a3361111a7e5588f74e0dfd63896",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-119",
+   "name": "an audit event of any size is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "196dca6c7ec4881f37caaf8dd2099d7c34548e547843ab7550b1c1e124c10779",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-120",
+   "name": "the constructor refuses an explicit undefined reason or detail",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "6be333bc407f842b6734443d4ab6c3526423ae1a8a3159fc900b6d1a89450484",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-121",
+   "name": "the reader accepts an undefined reason or detail",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "f066ee41b5a6245cae7075699c891dcf32c956876d77fed6c1e8232c6146d97b",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-122",
+   "name": "the constructor refuses an explicit undefined location",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5a383afe6d167a8aa53efd063fe5e5af74ad56ed85359c013db8968effa6b4ab",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-123",
+   "name": "audit detail may carry a secret-named key",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "433465e42a87487f7bbae12b72bf6bc89656e239b830212914ef019112f445aa",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-124",
+   "name": "the audit detail leak guard does not look inside nested objects",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5b350be9608290ec46a5e8cf7c1cc71c6873f2c708e4c5a1cfc6f42308d0a8f1",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-125",
+   "name": "the audit detail guard matches secret words inside other words",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "cb36b9d159466a0710fa1b00d97f72f1cc7a9511c2fecb3e3dcc64d4248c8cc6",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-126",
+   "name": "the audit detail guard refuses tipTokens",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "9d7cdc79948c66ca244a599649bf694a8317717bd091f7ebd5d21492366b0311",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-127",
+   "name": "the audit detail guard ignores plural secret names",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "582bec4c3493d1f18e1a982a8e0a7e61a561dcc7e5b93f1ade7c92be4d4957e7",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-128",
+   "name": "the audit name splitter does not split camelCase",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "77fe5a9514b62e37abb293fd39434602171129981747193c438b2a8ef436ad24",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-129",
+   "name": "the audit name splitter does not split acronyms",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "59c3c224a9b34330917956036be2518c159cf611123102c576ce93a520fdcd4e",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-130",
+   "name": "the audit name splitter is the quadratic regex again",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "94aaac862203654c7cf46a42a05221c1a32194d921dcc705532a03fa85f45f21",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-131",
+   "name": "the audit event is not frozen",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "990c84e06922ffa1d2f4f3d5089c6c0f492c036a09b1abba755c8487f75f5717",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-132",
+   "name": "canonical audit JSON keeps keys in insertion order",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5345415388db2c72868b06672f82b8f8073df64ab8a17e061a43d9973a15e492",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-133",
+   "name": "auditHash digests plain JSON, so key order changes the hash",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "35bcce05edcd44a878b1e8f0d206665aa606c819351da5f584d32e7d39e71fd8",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-134",
+   "name": "an audit digest is an interface again (TS2322 in detail)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "79a1f17b0d62b3a201e33f130ceb82e408c18777d6b6034efe9a1401ddbc6724",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-135",
+   "name": "readAuditEvent accepts another shape version",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "aa3a11daab6ceb129514e7a642cb2574dc51763546ae0c4c1d49fd2da624a1ce",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-136",
+   "name": "readAuditEvent fills in a missing part",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "64ce960f333b7de35a0d93426a5e98ab708ee449f26831d81abbb6335547b257",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-137",
+   "name": "readAuditEvent fills in a missing subject part",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "7b1767002b8aa9d995eeca2093118e5faac5f8b6def3195b3a43f6ca55f0f14b",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-138",
+   "name": "readAuditEvent accepts a non-canonical time",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "88b58d1d0d104986bcfd74d4e6a235804a7152a970b73b3888c129839005ddea",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-139",
+   "name": "auditCorrelationId invents an ID when the request has none",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "ec92dfd71b7c6f84a5c49cc874ba381270108f59adffdc149504616b8e7773aa",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-140",
+   "name": "an audit reason of any length is accepted",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "e16bebbce4faf53f13446a73514b621cd0ea26ff52a2944d40a34e833cdf65fe",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-141",
+   "name": "the audit reason control check is narrowed (M5)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "366501c46332cdab3d15924bd23bdecfdbda88494d2ce4dddc91e52c2a8e17f4",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-142",
+   "name": "the audit reason refuses a carriage return even in CRLF",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "d6949ee0cd761a2894137e4b90f0937401e2a2e8d4a8d1d986606321e08c29be",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-143",
+   "name": "the audit reason accepts a lone carriage return",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "4c6afbcc18b166a609a5f45ec22a570db75f98dc3b0f731f28312e0441db071f",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-144",
+   "name": "the audit reason accepts bidi controls",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "7c7fe9e659ccc06f30faf5f2de382943d32720eb5dc9f3d77ad390eed5f671d0",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-145",
+   "name": "the audit reason accepts other format characters",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5766072e2661b677896bf22259aee953fb9bf4068f5808df91800aefc7965ea3",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-146",
+   "name": "an absent audit reason becomes empty text instead of null",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5db0fb91bf6f174e4f78dc9fc7bdc1f8f4d5f112ec494c840829abb31b8973ff",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-147",
+   "name": "telemetry keeps a malformed inbound X-Request-ID",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "67cbb5e2525c10ee732b9c4a60211a17e3e0acb7706498b09db23de77004b8cf",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-148",
+   "name": "telemetry reuses a malformed pre-set request ID",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "696537d047cb5c11545f4c2099c1389ae495375b1199da5fe8a065cf6f1bf7de",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-149",
+   "name": "the audit name splitter collects segments with push again",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "0ce57efcb963abd360c38fcb13e50641ea314224c73786322b4398ed66f68e09",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-150",
+   "name": "telemetry forgets the ID it first chose for a response",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "325f88c2c1dafc943dc2268cd655c7ca80962b17313cf996ac3547813dd771ac",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-151",
+   "name": "telemetry never retains the ID it chose",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "d3d504ef91b43b5d6da969e493f59035d599c04a48377c6f458014ca8b5788f2",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-152",
+   "name": "requestId(res) reads res.locals over the retained ID",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "0d02c87aff0517ed83fde491bc8a48b51cb9217b472424f7e54a827b1c9f1e64",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-153",
+   "name": "auditCorrelationId trusts res.locals instead of the retained ID",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "1f49d6ee4fcec912454b279f41ffb3047631b271585405ff1559869605f52d60",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-154",
+   "name": "auditCorrelationId accepts an ID changed after telemetry",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "a2e5b8f2b0affdaa2bbf3cbb68aee3e48bdbf29cc326c3665ef13154ae7520be",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-155",
+   "name": "the audit name splitter splits a plural s off an acronym (JWTs)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "dc83552dbd7dd2bf555600125f37f814133d10955667230015810cc9e0e5eac3",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-156",
+   "name": "the audit detail guard forgets bearers",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "7510936c36c3ef23e80c44b3f268ec657d21880667cf96cb2e15cb4b66f533ec",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-157",
+   "name": "audit strings may hold NUL, lone surrogates or noncharacters",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "9dafa02339ec0160a0273838f6231690e1b1d314ebd2219563782d42ed6caf8c",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-158",
+   "name": "audit keys may hold NUL, lone surrogates or noncharacters",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "4faf2deb7a05ac457a26eee495f380ce0fe1ced845cfc3d020d23162ba2eee60",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-159",
+   "name": "an omitted audit detail inherits Object.prototype",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "34d2f39a44a966d94fddb0af0f170025ad42520ec78b323a3ca729207242b543",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-160",
+   "name": "audit lists may be Array subclasses",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "85596c5f22aa27318446723b9496c267ab2faedadc64d32a1d1a3b35bf145e6b",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-161",
+   "name": "the optional reason type refuses undefined (exactOptionalPropertyTypes)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "0de9cc8955ee120f50fdf458e9668fd0f721b8b3a5a084ac091fa5880577939e",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-162",
+   "name": "the optional detail type refuses undefined (exactOptionalPropertyTypes)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "b7967214c5898eb3eacfa20f49b3a32d42ef470bda5fa07870b7625a45bf5940",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-163",
+   "name": "the optional location type refuses undefined (exactOptionalPropertyTypes)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "babd6fee0c8c62e227d641ffe20c337ad2937fcb2ee7fddd3f44c91c5b8fe642",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-164",
+   "name": "the figure refusal no longer names the decimal-string range",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "1268c47fc54dfc130d4b7e8caf4179312b5b7ca46f2d3b5f6212187f1c09a030",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-165",
+   "name": "ALM is not a direction control in a reason (R3-2)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "5fe57ab3ccfb04b734a47bef8e5a8abc8274a24077aa5f2a61b6ae54d8806213",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-166",
+   "name": "ensureRequestId overwrites an ID changed between installs",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "a573f9a2b4ac468e53e5d4b056ff33fbf5846ba33e524d5c9ffc2996680515ce",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-167",
+   "name": "caller attribution alone makes a request ID audit-usable",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "3918e71f8f6c4c68ceaa5e4a315a95a336950e54dd32428ab6ed66fd0109f8cf",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-168",
+   "name": "request telemetry never marks its responses",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "170fa72bedd8e203cb6bb3accc81a098d5b1281ad450437cdfb108687b14e7cb",
+   "restoredHash": "84d27d687c8b515dce2ef328fa7c1f5b6f1415e5a46fca84e9ac4c4b9a32308c"
+  },
+  {
+   "evidence": "mutation-169",
+   "name": "the audit detail guard ignores a secret split by case (JwTs)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "f7f767f8d83fae7b12d8115908eda893852fe1055ecc97652ca06d0022730117",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-170",
+   "name": "the audit detail guard ignores a two-word secret written as one (AUTHHEADERS)",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "dcffbfd1bd5a5de59f6107e2a109a35d3ee5c4c71f7062660d49bc45f65aa8ef",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  },
+  {
+   "evidence": "mutation-171",
+   "name": "the audit detail guard forgets authorizations",
+   "outcome": "killed",
+   "reason": "test-body assertion failed after a successful build",
+   "mutatedHash": "2ea975ef9fde65aaaa7c21df6aae3aa566da8935605f779d7738d83360753e61",
+   "restoredHash": "6ce122d5cde3ae9b07eeff5902f5cf1ce95b162dc53be5e57c7195cad7261138"
+  }
+ ]
+}

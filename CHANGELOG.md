@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.0 — unreleased (tagged on the reviewed merge commit)
+
+A minor release with two additive exports and no change to any existing one
+(fleet-kit-to-standard ticket 08, run mule-workspace#646;
+[fleet-docs ADR 0003](https://github.com/mattjohnny/mule-fleet-docs/blob/main/docs/adr/0003-terminal-handler-calls-back-on-headers-sent.md)).
+Every app moves to it within a week of the tag (standard #18).
+
+- `installTerminalErrorHandler(app, { onHeadersSent })`: an optional hook,
+  called with the response only when an error arrives after the headers were
+  sent, immediately before `res.destroy()`. It lets an app release its
+  graceful-drain token (`completeTrackedRequestWork(res)` in accountability,
+  rollout, quarterly and portal) so those apps can adopt the kit's handler
+  without losing drain.
+  - A hook that throws, or returns a promise or thenable that rejects, cannot
+    escape the handler. The handler writes one `terminal_error_hook_failed`
+    line at level `error`, with the request ID and nothing read from the
+    failure (standard #17), and still destroys the socket.
+  - A hook that is not a function is refused at install with a `TypeError`.
+  - With no options (or `{}`), the handler behaves exactly as v0.6.0's: the
+    v0.6.0 terminal-handler tests run unchanged and green.
+  - New type export: `TerminalErrorHandlerOptions`.
+- `businessDayBounds(day)`: the instants `[start, end)` a Toronto business day
+  covers, 4 a.m. to 4 a.m., as `{ start: Date, end: Date }` (frozen, new
+  `Date`s each call). It is the exact inverse of `businessDayOf`, and is 23
+  hours across the March change and 25 across the November one. Each boundary
+  is solved from Toronto's wall clock, to the second, never by taking four
+  hours off an instant. It takes 1000-01-01 to 9999-12-30. New type export:
+  `BusinessDayBounds`.
+  - Parity: identical to Daily Close's `torontoBusinessDayUtcBounds` on every
+    day from 1883-01-01 to 2100-12-31 and every 97th day from 1000 to 9999
+    (113,514 days, no difference; `scripts/compare-daily-close-bounds.mjs`).
+- Mutation gate: 16 new mutants (171 in all), and `MULE_MUTATION_ONLY`
+  re-runs a sample by number or name for a checker.
+
 ## 0.6.0 — 2026-11-28
 
 A minor release adding the fleet audit-event shape (fleet-kit-to-standard

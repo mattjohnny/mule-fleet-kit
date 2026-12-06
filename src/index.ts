@@ -13,6 +13,13 @@
 //   ... your own error handlers, if any ...
 //   installTerminalErrorHandler(app);       // LAST — it answers the caller
 //
+// An app that tracks per-request work for graceful drain passes a hook the
+// handler calls before destroying a response that had already started:
+//
+//   installTerminalErrorHandler(app, {
+//     onHeadersSent: (res) => completeTrackedRequestWork(res),
+//   });
+//
 // An app that wants to keep its own terminal handler just does not make the
 // last call; everything above it is unaffected.
 //
@@ -53,7 +60,10 @@ export {
   safeErrorName,
 } from "./errors.js";
 
-export { installTerminalErrorHandler } from "./terminal-error.js";
+export {
+  installTerminalErrorHandler,
+  type TerminalErrorHandlerOptions,
+} from "./terminal-error.js";
 
 export {
   pingHeartbeat,
@@ -63,10 +73,12 @@ export {
 
 export {
   addWeek53,
+  businessDayBounds,
   businessDayOf,
   periodOf,
   prefillFiscalYear,
   type BusinessDay,
+  type BusinessDayBounds,
   type CalendarPeriod,
   type FiscalYear,
   type Period,

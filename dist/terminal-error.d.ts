@@ -1,4 +1,23 @@
-import type { Express } from "express";
+import type { Express, Response } from "express";
+/** Options for {@link installTerminalErrorHandler}. Every option is optional. */
+export interface TerminalErrorHandlerOptions {
+    /**
+     * Called with the response when an error arrives after the headers have
+     * already been sent, just before the handler destroys the socket. It is
+     * there so an app can release work it tracks per request (the drain token
+     * `completeTrackedRequestWork(res)` that graceful shutdown waits on) at the
+     * moment the handler chain settles, rather than whenever the socket closes.
+     *
+     * It is never called when the headers have not been sent: that response
+     * finishes normally, and the app's own `finish`/`close` listeners see it.
+     * It is not given the error. If it throws, or returns a promise that
+     * rejects, the handler logs one fixed `terminal_error_hook_failed` line
+     * (event name and request ID, nothing from the error) and still destroys
+     * the socket. Fleet-docs ADR 0003 records why the kit calls back into the
+     * app here.
+     */
+    readonly onHeadersSent?: ((res: Response) => void) | undefined;
+}
 /**
  * Install the fleet's terminal error handler. Two things happen here.
  *
@@ -29,5 +48,10 @@ import type { Express } from "express";
  * past every guarantee this package makes. Destroying the socket is the honest
  * outcome: the client gets a truncated response and knows the body is
  * incomplete, which is true, and nothing leaks on the way out.
+ *
+ * `options.onHeadersSent(res)` runs in that branch only, immediately before
+ * `res.destroy()`, so an app can release its per-request drain token there
+ * (see {@link TerminalErrorHandlerOptions}). With no options the handler is
+ * exactly the v0.6.0 one.
  */
-export declare function installTerminalErrorHandler(app: Express): void;
+export declare function installTerminalErrorHandler(app: Express, options?: TerminalErrorHandlerOptions): void;

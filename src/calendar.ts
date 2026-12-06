@@ -14,6 +14,11 @@ export type BusinessDay = string;
 const ZONE = "America/Toronto";
 const BOUNDARY_HOUR = 4;
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+// businessDayBounds: solver steps, and the days whose bounds it can answer.
+const SOLVE_STEPS = 4;
+const FIRST_BOUNDED_DAY = Date.parse("1000-01-01T00:00:00Z");
+const LAST_BOUNDED_DAY = Date.parse("9999-12-30T00:00:00Z");
 
 const torontoParts = new Intl.DateTimeFormat("en-CA", {
   timeZone: ZONE,
@@ -41,6 +46,77 @@ export function businessDayOf(instant: Date | number): BusinessDay {
   const torontoDate = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
   const before = Number(parts.hour) < BOUNDARY_HOUR;
   return toDay(before ? torontoDate - DAY_MS : torontoDate);
+}
+
+/** The instants a business day covers: `start` inclusive, `end` exclusive. */
+export interface BusinessDayBounds {
+  /** 4 a.m. Toronto time on the business day's own date. */
+  readonly start: Date;
+  /** 4 a.m. Toronto time on the next calendar date: the next business day's start. */
+  readonly end: Date;
+}
+
+const torontoClock = new Intl.DateTimeFormat("en-CA", {
+  timeZone: ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * The instants a business day covers, `[start, end)`: 4 a.m. Toronto time on
+ * the day's own date up to 4 a.m. Toronto time on the next date. The exact
+ * inverse of {@link businessDayOf}: every instant in the window belongs to
+ * `day`, and `end` belongs to the next business day. The window is 24 hours
+ * except across a daylight-saving change, when it is 23 (March) or 25
+ * (November) hours long.
+ *
+ * Each boundary is found by reading Toronto's wall clock, never by taking
+ * four hours off an instant, and each call returns new `Date` objects.
+ *
+ * Takes 1000-01-01 to 9999-12-30: four-digit years, and an `end` that is
+ * itself a four-digit business day. (Before year 100, `Date.UTC` reads a year
+ * as 19xx, so `businessDayOf` cannot name those days to invert them.)
+ */
+export function businessDayBounds(day: BusinessDay): BusinessDayBounds {
+  const midnight = parseDay(day, "businessDayBounds");
+  if (midnight < FIRST_BOUNDED_DAY || midnight > LAST_BOUNDED_DAY) {
+    throw new RangeError(`businessDayBounds takes 1000-01-01 to 9999-12-30; got ${JSON.stringify(day)}`);
+  }
+  const start = torontoWallClock(midnight + BOUNDARY_HOUR * HOUR_MS);
+  const end = torontoWallClock(midnight + DAY_MS + BOUNDARY_HOUR * HOUR_MS);
+  return Object.freeze({ start: new Date(start), end: new Date(end) });
+}
+
+// The instant at which Toronto's wall clock reads `wall` (a wall-clock time
+// written as if it were UTC milliseconds). Solved by reading the wall clock
+// at a guess and moving the guess by the difference until they agree, so no
+// UTC offset is assumed. 4 a.m. always exists exactly once in Toronto (its
+// changes happen at 2 a.m.); a time that does not converge is refused rather
+// than guessed.
+function torontoWallClock(wall: number): number {
+  let guess = wall;
+  for (let step = 0; step < SOLVE_STEPS; step += 1) {
+    const read = wallClockAsUtc(guess);
+    if (read === wall) return guess;
+    guess += wall - read;
+  }
+  throw new RangeError("businessDayBounds: Toronto has no single 4 a.m. on that date");
+}
+
+// Toronto's wall clock at `instant`, written as if it were UTC milliseconds.
+function wallClockAsUtc(instant: number): number {
+  const parts = Object.fromEntries(
+    torontoClock.formatToParts(instant).map((part) => [part.type, part.value]),
+  );
+  const wall = new Date(0);
+  wall.setUTCFullYear(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+  wall.setUTCHours(Number(parts.hour), Number(parts.minute), Number(parts.second), 0);
+  return wall.getTime();
 }
 
 /** One period: its number in the fiscal year and its first and last business days. */

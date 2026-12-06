@@ -1,6 +1,6 @@
 {
   "name": "@mule/fleet-kit",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Shared infrastructure for The Mule app fleet: caller attribution, structured logging, error telemetry, the terminal error handler, job heartbeats, the business calendar, and the audit-event shape.",
   "type": "module",
   "main": "dist/index.js",

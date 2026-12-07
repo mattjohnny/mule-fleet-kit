@@ -4,7 +4,8 @@
 # way (a GitHub tag dependency serving committed dist/), so it needs the same
 # guard against dist drifting away from src.
 #
-# Every step here was run locally against this repo before being added.
+# Every `run:` step here was run locally against this repo before being added;
+# action steps (checkout, setup-node, upload-artifact) are proven by CI itself.
 name: CI
 
 on:

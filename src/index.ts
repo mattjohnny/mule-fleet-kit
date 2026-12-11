@@ -40,6 +40,16 @@
 //
 //   const event = createAuditEvent({ at, actor, action, subject, before, after,
 //     correlationId: auditCorrelationId(res) });
+//
+// And to post a Slack notice through Mule Notify (the app never holds a Slack
+// token; send never throws and never retries, so a job that retries reuses the
+// same idempotency key):
+//
+//   const notices = createNoticeClient({
+//     url: process.env.MULE_NOTIFY_URL, key: process.env.MULE_NOTIFY_KEY,
+//   });
+//   const result = await notices.send({ audience, kind, text, idempotencyKey });
+//   if (!result.ok) ... // result.reason says why; nothing was thrown
 
 export {
   buildSha,
@@ -109,3 +119,13 @@ export {
   type AuditState,
   type AuditSubject,
 } from "./audit-event.js";
+
+export {
+  createNoticeClient,
+  type Notice,
+  type NoticeClient,
+  type NoticeClientOptions,
+  type NoticeFailureReason,
+  type NoticeLink,
+  type NoticeResult,
+} from "./notices.js";

@@ -1083,6 +1083,150 @@ const MUTATIONS = [
     file: "audit-event.ts",
     from: "\"authorization\", \"authorizations\",",
     to: "\"authorization\",",
+  },  // --- 0.8.0: createNoticeClient (Mule Notify notice contract v1) ---
+  {
+    name: "the notice client logs its key (the credential leak)",
+    file: "notices.ts",
+    from: "      http_status: httpStatus,\n    });",
+    to: "      http_status: httpStatus,\n      key,\n    });",
+  },
+  {
+    name: "the notice client logs the notice text (the staff-data leak)",
+    file: "notices.ts",
+    from: "      http_status: httpStatus,\n    });",
+    to: "      http_status: httpStatus,\n      text: notice?.text,\n    });",
+  },
+  {
+    name: "the notice client logs the idempotency key",
+    file: "notices.ts",
+    from: "      http_status: httpStatus,\n    });",
+    to: "      http_status: httpStatus,\n      idempotency_key: notice?.idempotencyKey,\n    });",
+  },
+  {
+    name: "the notice client logs the link",
+    file: "notices.ts",
+    from: "      http_status: httpStatus,\n    });",
+    to: "      http_status: httpStatus,\n      link: notice?.link,\n    });",
+  },
+  {
+    name: "a malformed audience is logged raw",
+    file: "notices.ts",
+    from: "      audience: wellFormedAudience(notice?.audience) ? notice?.audience : undefined,",
+    to: "      audience: notice?.audience,",
+  },
+  {
+    name: "a locally refused notice writes no notice_send line",
+    file: "notices.ts",
+    from: "      return finish(notice, { ok: false, reason: \"invalid\" });",
+    to: "      return { ok: false, reason: \"invalid\" };",
+  },
+  {
+    name: "local notice validation is skipped (a bad notice reaches the server)",
+    file: "notices.ts",
+    from: "  return wellFormedAudience(notice.audience)\n    && wellFormedKind(notice.kind)",
+    to: "  return true || wellFormedAudience(notice.audience)\n    && wellFormedKind(notice.kind)",
+  },
+  {
+    name: "an unknown notice key is dropped instead of refused",
+    file: "notices.ts",
+    from: "    for (const key of Object.keys(value)) if (!NOTICE_KEYS.has(key)) return undefined;\n",
+    to: "",
+  },
+  {
+    name: "notice text may carry control characters",
+    file: "notices.ts",
+    from: "  if (CONTROL_EXCEPT_NEWLINE.test(value)) return false;\n",
+    to: "",
+  },
+  {
+    name: "notice text is measured before trimming, not after",
+    file: "notices.ts",
+    from: "  const length = value.trim().length;",
+    to: "  const length = value.length;",
+  },
+  {
+    name: "a notice link may be http",
+    file: "notices.ts",
+    from: "    return parsed.protocol === \"https:\" && parsed.hostname !== \"\";",
+    to: "    return (parsed.protocol === \"https:\" || parsed.protocol === \"http:\") && parsed.hostname !== \"\";",
+  },
+  {
+    name: "a 409 idempotency conflict is read as a success",
+    file: "notices.ts",
+    from: "  const failure = FAILURE_STATUSES.get(status);",
+    to: "  if (status === 409) return { ok: true, status: \"duplicate\", noticeId: \"\" };\n  const failure = FAILURE_STATUSES.get(status);",
+  },
+  {
+    name: "an error status is mapped without checking its documented error code",
+    file: "notices.ts",
+    from: "  if (failure === undefined || !isRecord(body) || body.error !== failure.error) {",
+    to: "  if (failure === undefined) {",
+  },
+  {
+    name: "a success response's notice ID is not checked",
+    file: "notices.ts",
+    from: "        && typeof body.noticeId === \"string\" && NOTICE_ID.test(body.noticeId)) {",
+    to: "        && typeof body.noticeId === \"string\") {",
+  },
+  {
+    name: "a success status may carry the other success's body (202 duplicate)",
+    file: "notices.ts",
+    from: "    if (isRecord(body) && body.status === expected",
+    to: "    if (isRecord(body) && (body.status === \"queued\" || body.status === \"duplicate\")",
+  },
+  {
+    name: "a 429's Retry-After is dropped",
+    file: "notices.ts",
+    from: "    if (seconds !== undefined) result.retryAfterSeconds = seconds;\n",
+    to: "",
+  },
+  {
+    name: "the response body is read without a size cap",
+    file: "notices.ts",
+    from: "    if (total > MAX_RESPONSE_BYTES) {",
+    to: "    if (false) {",
+  },
+  {
+    name: "send throws on a network failure",
+    file: "notices.ts",
+    from: "    } catch {\n      clearTimeout(timer);\n      return finish(notice, { ok: false, reason: controller.signal.aborted ? \"timeout\" : \"network\" });",
+    to: "    } catch (error) {\n      clearTimeout(timer);\n      if (!controller.signal.aborted) throw error;\n      return finish(notice, { ok: false, reason: \"timeout\" });",
+  },
+  {
+    name: "the notice timeout is never applied",
+    file: "notices.ts",
+    from: "        signal: controller.signal,\n",
+    to: "",
+  },
+  {
+    name: "the notice timeout stops at the headers (a stalled body hangs)",
+    file: "notices.ts",
+    from: "    try {\n      status = response.status;",
+    to: "    try {\n      clearTimeout(timer);\n      status = response.status;",
+  },
+  {
+    name: "the default notice timeout is not 10 seconds",
+    file: "notices.ts",
+    from: "const DEFAULT_TIMEOUT_MS = 10_000;",
+    to: "const DEFAULT_TIMEOUT_MS = 30_000;",
+  },
+  {
+    name: "a redirect is followed, carrying the key and the notice",
+    file: "notices.ts",
+    from: "        redirect: \"manual\",\n",
+    to: "",
+  },
+  {
+    name: "the key is not sent as a bearer token",
+    file: "notices.ts",
+    from: "        headers: { Authorization: `Bearer ${key}`, \"Content-Type\": \"application/json\" },",
+    to: "        headers: { Authorization: `Token ${key}`, \"Content-Type\": \"application/json\" },",
+  },
+  {
+    name: "the notice client allows http to a non-local host",
+    file: "notices.ts",
+    from: "  const local = LOCAL_HOSTS.has(parsed.hostname);",
+    to: "  const local = true;",
   },
 ];
 
@@ -1161,6 +1305,7 @@ function suite(name) {
     "test/jobs.test.js", "test/streams.test.js", "test/caller-attribution.test.js",
     "test/terminal-error.test.js", "test/calendar.test.js",
     "test/audit-event.test.js", "test/audit-event-types.test.js",
+    "test/notices.test.js",
   ]);
   let events;
   try {

@@ -1,6 +1,58 @@
 # Changelog
 
-## 0.7.0 — unreleased (tagged on the reviewed merge commit)
+## 0.8.0 — unreleased (tagged on the reviewed merge commit)
+
+A minor release with one additive export and no change to any existing one:
+the calling side of the Mule Notify notice contract (v1, written 2026-12-11 and
+shared with mule-notify, which implements the server side against the same
+text). An app posts a Slack notice through Mule Notify and never holds a Slack
+token. Every app moves to it within a week of the tag (standard #18).
+
+- `createNoticeClient({ url, key, timeoutMs?, fetch? })` returns
+  `{ send(notice) }`. Notices go to `<url>/v1/notices` as a `POST` with
+  `Authorization: Bearer <key>` and a JSON body of exactly the contract's
+  keys. New type exports: `Notice`, `NoticeLink`, `NoticeClient`,
+  `NoticeClientOptions`, `NoticeResult` and `NoticeFailureReason`.
+  - **`send` never throws and never retries.** Every remote, network and
+    timeout failure comes back as `{ ok: false, reason }`, with `httpStatus`
+    when a response arrived and `retryAfterSeconds` on a 429 that sent a
+    whole-second `Retry-After`. The caller's job retries with the same
+    idempotency key, so a retry after a lost response is answered
+    `duplicate`, not posted twice.
+  - It checks the notice locally first, with the contract's rules, and
+    refuses a bad one as `invalid` without making a request. Unknown keys,
+    on the notice or the link, are refused, as the server refuses them. Each
+    property is read once, so a getter cannot pass the check with one value
+    and send another.
+  - The status and the documented body must agree. A success without a
+    well-formed notice ID, a 202 that says `duplicate`, an error status
+    without its documented error code (a proxy's HTML page, another
+    service), an undocumented status, or a body that is not UTF-8 JSON is
+    `unexpected`, never a success.
+  - The response is read to 8 KiB at most; a larger body is cancelled and is
+    `unexpected`. Redirects are not followed, so the key and the notice go
+    only to the configured host.
+  - The timeout (default 10 seconds) covers the whole exchange: a server that
+    sends headers and then stalls times out like one that never answers.
+  - Bad options throw a `TypeError` at startup: a `url` that is not `https:`
+    (or `http:` to `localhost`, `127.0.0.1` or `::1`), or carries
+    credentials, a query or a fragment; a `key` that is empty or not visible
+    ASCII; a `timeoutMs` that is not a whole number from 1 to 2147483647; a
+    `fetch` that is not a function. No message repeats the key.
+  - One `notice_send` line per send: `audience`, `kind`, `outcome` (the
+    status or the reason) and `http_status`, at `info` on success and `warn`
+    otherwise. Never the text, the link, the key or the idempotency key
+    (standard #17). An audience or kind that is not well formed is left out
+    of the line rather than logged raw.
+- Tests run against real Express over a real socket for every documented
+  response, a timeout, a stalled body, a refused and a dropped connection, and
+  each local refusal with no request reaching the server.
+- Mutation gate: 24 new mutants (195 in all), including the key, text, link
+  and idempotency key reaching the log, local validation skipped, a 409 read
+  as a success, a throw on a network failure, no timeout, and `http:` allowed
+  to a non-local host.
+
+## 0.7.0 — 2026-12-06
 
 A minor release with two additive exports and no change to any existing one
 (fleet-kit-to-standard ticket 08, run mule-workspace#646;

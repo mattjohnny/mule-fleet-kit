@@ -440,7 +440,8 @@ await inTransaction(pool, async (client) => {
 An app never talks to Slack. It hands a short notice to Mule Notify, which
 holds the Slack token, maps a named audience to a channel, and posts the
 notice from its outbox. This is the calling side of the Mule Notify notice
-contract (v1), which mule-notify implements on the server side.
+contract (v1 with its Amendment 1), which mule-notify implements on the server
+side.
 
 ```ts
 import { createNoticeClient } from "@mule/fleet-kit";
@@ -472,15 +473,27 @@ if (!result.ok) {
   lost, the retry comes back `duplicate` (with the first notice's ID) rather
   than posting twice. Reusing a key for a *different* notice is `conflict`.
 - **It checks the notice before sending.** A notice the server would refuse
-  (a malformed field, text over 3000 characters after trimming, a control
-  character other than `\n`, an `http:` link, an unknown key) is `invalid`,
-  and no request is made.
+  is `invalid`, and no request is made: a malformed field; text that, once
+  trimmed, is empty, over 3000 characters, or holds a control character other
+  than `\n` (so a trailing `\r\n` is fine, an inner `\r` or tab is not; the
+  text is sent as given, untrimmed); a link label that is empty, over 80
+  characters, only whitespace, or holds any control character, `\n`
+  included; a link URL that is not `https:`, is over 2000 characters, or
+  holds whitespace or a control character anywhere; `link: null`; an unknown
+  key on the notice or the link. Only the notice's and the link's own
+  properties are read, so a polluted `Object.prototype` cannot add a link.
+- **A body over 16384 bytes is `too_large`, locally.** The JSON body is
+  measured in UTF-8 bytes (a lone surrogate counts as its six-byte escape),
+  and one over the server's 16 KB limit is refused with no request.
 - **A response must be the documented one to count.** The status and its
   documented body must agree; anything else (a proxy's HTML error page,
   another service, a body over 8 KiB) is `unexpected`, never a success.
   Redirects are not followed.
-- **The timeout** (`timeoutMs`, default 10 seconds) covers the whole
-  exchange, headers and body.
+- **The timeout** (`timeoutMs`, default 15 seconds, longer than the
+  server's own 10, so a slow server answers `unavailable` first) covers the
+  whole exchange, headers and body. It does not depend on `fetch` honouring
+  the abort signal: an injected `fetch` that never answers, or a body that
+  never ends, still comes back `timeout` on time, and the body is cancelled.
 - **One `notice_send` line per send**, with `audience`, `kind`, `outcome`
   and `http_status` only. The text, the link, the key and the idempotency key
   never reach the log: notice text names staff and stores, and a caller may

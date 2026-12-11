@@ -6,15 +6,15 @@ export interface NoticeClientOptions {
     url: string;
     /** This app's Mule Notify key. Read it from the environment; never log it. */
     key: string;
-    /** Whole request, headers and body, in milliseconds. Default 10000. */
+    /** Whole request, headers and body, in milliseconds. Default 15000. */
     timeoutMs?: number;
     /** Defaults to the global `fetch` at the time of each send. */
     fetch?: typeof fetch;
 }
 export interface NoticeLink {
-    /** 1 to 80 characters. */
+    /** 1 to 80 characters, not only whitespace; no control characters, `\n` included. */
     label: string;
-    /** An `https:` URL of at most 2000 characters. */
+    /** An `https:` URL of at most 2000 characters, with no whitespace or control characters. */
     url: string;
 }
 export interface Notice {
@@ -22,7 +22,7 @@ export interface Notice {
     audience: string;
     /** Dotted, at most 100 characters: `operations.signoff-waiting`. */
     kind: string;
-    /** 1 to 3000 characters after trimming; no control characters but `\n`. */
+    /** 1 to 3000 characters after trimming, and no control characters but `\n` once trimmed. */
     text: string;
     link?: NoticeLink | undefined;
     /** `^[A-Za-z0-9:._-]{1,200}$`, scoped to the calling app. Reuse it on retry. */

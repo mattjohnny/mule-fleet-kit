@@ -1,11 +1,15 @@
 // The Mule Notify notice client, against a real HTTP server.
 //
 // Every response the contract documents is answered by real Express over a real
-// socket, and the client's fetch is the real global fetch. The one exception is
+// socket, and the client's fetch is the real global fetch. The exceptions are
 // the default-timeout test, which drives the clock with node:test's mock timers
-// and so needs a fetch that waits on the abort signal.
+// and so needs a fetch that waits on the abort signal, and the few tests of a
+// fetch or a body that misbehaves in a way real fetch does not (a fetch that
+// throws, a body whose cancel rejects); where they can, those wrap the real
+// fetch over the real socket and only drop the abort signal.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import http from "node:http";
 import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import express from "express";
@@ -34,6 +38,7 @@ let server;
 let base;
 let requests = [];
 let stalled = [];
+let closed = [];
 let respond;
 
 const queued = (_req, res) => res.status(202).json({ status: "queued", noticeId: NOTICE_ID });
@@ -49,6 +54,8 @@ before(async () => {
   const raw = express.raw({ type: () => true, limit: "1mb" });
   app.post("/v1/notices", raw, (req, res) => {
     record(req);
+    // Resolves when the server sees the client let go of the response early.
+    closed.push(new Promise((resolve) => res.on("close", () => resolve(!res.writableFinished))));
     respond(req, res);
   });
   app.post("/prefix/v1/notices", raw, (req, res) => {
@@ -77,6 +84,7 @@ const real = { log: console.log, warn: console.warn, error: console.error };
 beforeEach(() => {
   requests = [];
   stalled = [];
+  closed = [];
   respond = queued;
   output = [];
   const push = (line) => output.push(String(line));
@@ -191,6 +199,24 @@ describe("the request", () => {
     assert.deepEqual(requests.map((r) => r.path), ["/v1/notices"], "the notice and key went to the redirect target");
   });
 
+  it("uses the global fetch as it is at the time of each send, not at creation", async () => {
+    const notices = client();
+    const original = globalThis.fetch;
+    const calls = [];
+    globalThis.fetch = (url, init) => {
+      calls.push(url);
+      return original(url, init);
+    };
+    let result;
+    try {
+      result = await notices.send(NOTICE);
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, [`${base}/v1/notices`], "the send did not go through the global fetch of the moment");
+  });
+
   it("uses an injected fetch when one is given", async () => {
     const calls = [];
     const injected = (url, init) => {
@@ -254,6 +280,11 @@ describe("responses", () => {
       { ok: false, reason: "unexpected", httpStatus: 503 }, 503, "unexpected"],
     ["202 with invalid UTF-8", (_q, r) => r.status(202).type("application/json").send(Buffer.from([0x7b, 0xff, 0x7d])),
       { ok: false, reason: "unexpected", httpStatus: 202 }, 202, "unexpected"],
+    // Valid JSON in every way but one byte, inside a string, so only a strict
+    // decoder (not one that substitutes U+FFFD) makes it unexpected.
+    ["202 with one invalid UTF-8 byte inside a string", (_q, r) => r.status(202).type("application/json").send(Buffer.concat([
+      Buffer.from(`{"status":"queued","noticeId":"${NOTICE_ID}","note":"`), Buffer.from([0xff]), Buffer.from('"}'),
+    ])), { ok: false, reason: "unexpected", httpStatus: 202 }, 202, "unexpected"],
   ];
 
   for (const [name, handler, expected, httpStatus, outcome] of cases) {
@@ -308,7 +339,7 @@ describe("timeout and network failures never throw", () => {
     assert.deepEqual(outcome, { ok: false, reason: "timeout", httpStatus: 202 });
   });
 
-  it("the default timeout is 10 seconds", async () => {
+  it("the default timeout is 15 seconds", async () => {
     mock.timers.enable({ apis: ["setTimeout"] });
     try {
       const waitForAbort = (_url, init) => new Promise((_resolve, reject) => {
@@ -319,19 +350,128 @@ describe("timeout and network failures never throw", () => {
         settled = true;
         return result;
       });
-      mock.timers.tick(9_999);
+      mock.timers.tick(14_999);
       await new Promise((resolve) => setImmediate(resolve));
-      assert.equal(settled, false, "aborted before 10 seconds");
+      assert.equal(settled, false, "aborted before 15 seconds");
       mock.timers.tick(1);
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
       // Asserted before awaiting, so a client that never aborts fails here
       // rather than leaving the test waiting forever.
-      assert.equal(settled, true, "not aborted at 10 seconds");
+      assert.equal(settled, true, "not aborted at 15 seconds");
       assert.deepEqual(await pending, { ok: false, reason: "timeout" });
     } finally {
       mock.timers.reset();
     }
+  });
+
+  it("the timeout aborts the request, so the connection is let go", async () => {
+    respond = (_q, r) => { stalled.push(r); };
+    let signal;
+    const watched = (url, init) => {
+      signal = init.signal;
+      return fetch(url, init);
+    };
+    const outcome = await within(3_000, send(NOTICE, { timeoutMs: 100, fetch: watched }));
+    assert.deepEqual(outcome, { ok: false, reason: "timeout" });
+    assert.equal(signal?.aborted, true, "the request's signal was never aborted");
+    assert.notEqual(await within(2_000, closed[0]), LATE, "the server never saw the connection let go");
+  });
+
+  // Real fetch over the real socket, minus the abort signal: the timeout must
+  // not depend on fetch honouring it.
+  const deaf = (url, init) => fetch(url, { ...init, signal: undefined });
+
+  it("a fetch that ignores the abort signal and never answers still times out on time", async () => {
+    respond = (_q, r) => { stalled.push(r); };
+    const started = performance.now();
+    const outcome = await within(3_000, send(NOTICE, { timeoutMs: 150, fetch: deaf }));
+    const elapsed = performance.now() - started;
+    assert.notEqual(outcome, LATE, "send waited on a fetch that ignores the abort signal");
+    assert.deepEqual(outcome, { ok: false, reason: "timeout" });
+    assert.ok(elapsed >= 140 && elapsed < 1_500, `timed out after ${Math.round(elapsed)}ms, not near 150ms`);
+    const lines = sendLines();
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].outcome, "timeout");
+  });
+
+  it("a body that never ends, from a fetch that ignores the signal, times out and is cancelled", async () => {
+    respond = (_q, r) => {
+      stalled.push(r);
+      r.writeHead(202, { "content-type": "application/json" });
+      r.write('{"status":"queued"');
+    };
+    const started = performance.now();
+    const outcome = await within(3_000, send(NOTICE, { timeoutMs: 150, fetch: deaf }));
+    const elapsed = performance.now() - started;
+    assert.notEqual(outcome, LATE, "send waited on a body that never ends");
+    assert.deepEqual(outcome, { ok: false, reason: "timeout", httpStatus: 202 });
+    assert.ok(elapsed >= 140 && elapsed < 1_500, `timed out after ${Math.round(elapsed)}ms, not near 150ms`);
+    assert.notEqual(await within(2_000, closed[0]), LATE, "the stalled body was never cancelled");
+  });
+
+  it("an answer that comes after the timeout has its body cancelled", async () => {
+    respond = (_q, r) => {
+      stalled.push(r);
+      setTimeout(() => {
+        r.writeHead(202, { "content-type": "application/json" });
+        r.write('{"status":"queued"');
+      }, 300);
+    };
+    const outcome = await within(3_000, send(NOTICE, { timeoutMs: 100, fetch: deaf }));
+    assert.deepEqual(outcome, { ok: false, reason: "timeout" });
+    assert.notEqual(await within(2_000, closed[0]), LATE, "the late answer's body was never cancelled");
+  });
+
+  it("an oversized body that never ends is cancelled, not left open", async () => {
+    respond = (_q, r) => {
+      stalled.push(r);
+      r.writeHead(202, { "content-type": "application/json" });
+      r.write(`{"status":"queued","pad":"${"x".repeat(64 * 1024)}`);
+    };
+    const outcome = await within(3_000, send(NOTICE, { timeoutMs: 2_000 }));
+    assert.deepEqual(outcome, { ok: false, reason: "unexpected", httpStatus: 202 });
+    assert.notEqual(await within(1_000, closed[0]), LATE, "the oversized body was never cancelled");
+  });
+
+  it("a send that fails on the network stops its timer", async () => {
+    let signal;
+    const refused = (_url, init) => {
+      signal = init.signal;
+      return Promise.reject(new TypeError("fetch failed"));
+    };
+    assert.deepEqual(await send(NOTICE, { timeoutMs: 50, fetch: refused }), { ok: false, reason: "network" });
+    assert.ok(signal instanceof AbortSignal, "no abort signal reached fetch");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(signal.aborted, false, "the timer outlived the send and aborted it afterwards");
+  });
+
+  it("a send that completes stops its timer", async () => {
+    let signal;
+    const watched = (url, init) => {
+      signal = init.signal;
+      return fetch(url, init);
+    };
+    // Long enough that a slow runner still completes within it.
+    assert.equal((await send(NOTICE, { timeoutMs: 500, fetch: watched })).ok, true);
+    assert.ok(signal instanceof AbortSignal, "no abort signal reached fetch");
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(signal.aborted, false, "the timer outlived the send and aborted it afterwards");
+  });
+
+  it("leaves no unhandled rejection behind, under --unhandled-rejections=strict", () => {
+    const script = new URL("./fixtures/notice-strict-rejections.mjs", import.meta.url);
+    const child = spawnSync(process.execPath, ["--unhandled-rejections=strict", script.pathname], {
+      encoding: "utf8", timeout: 20_000,
+    });
+    assert.equal(child.error, undefined, String(child.error));
+    assert.equal(child.signal, null);
+    assert.equal(child.status, 0, `the child failed:\n${child.stdout}\n${child.stderr}`);
+    assert.deepEqual(JSON.parse(child.stdout.trim().split("\n").at(-1)), {
+      ignoresSignalThenRejects: { ok: false, reason: "timeout" },
+      bodyCancelRejects: { ok: false, reason: "timeout", httpStatus: 202 },
+      lateAnswerCancelRejects: { ok: false, reason: "timeout" },
+    });
   });
 
   it("a refused connection is network, not a throw", async () => {
@@ -381,10 +521,11 @@ describe("local validation refuses a bad notice without a request", () => {
     ["a kind of 101 characters", { ...NOTICE, kind: `operations.${"a".repeat(90)}` }],
     ["no text", { ...NOTICE, text: undefined }],
     ["empty text", { ...NOTICE, text: "" }],
-    ["whitespace-only text", { ...NOTICE, text: " \n\t ".replace("\t", " ") }],
+    ["whitespace-only text", { ...NOTICE, text: " \n\t\r\n " }],
     ["text of 3001 characters after trimming", { ...NOTICE, text: "a".repeat(3001) }],
-    ["text with a tab", { ...NOTICE, text: "close\twaiting" }],
-    ["text with a carriage return", { ...NOTICE, text: "close\r\nwaiting" }],
+    ["text with an interior tab", { ...NOTICE, text: "close\twaiting" }],
+    ["text with an interior carriage return", { ...NOTICE, text: "close\r\nwaiting" }],
+    ["text with a carriage return just inside the trim", { ...NOTICE, text: "close waiting\r.\n" }],
     ["text with NUL", { ...NOTICE, text: "close\u0000waiting" }],
     ["text with DEL", { ...NOTICE, text: "close\u007fwaiting" }],
     ["text with a C1 control", { ...NOTICE, text: "close\u0085waiting" }],
@@ -393,10 +534,22 @@ describe("local validation refuses a bad notice without a request", () => {
     ["a link with no label", { ...NOTICE, link: { url: "https://close.example/" } }],
     ["a link with an empty label", { ...NOTICE, link: { label: "", url: "https://close.example/" } }],
     ["a link label of 81 characters", { ...NOTICE, link: { label: "a".repeat(81), url: "https://close.example/" } }],
+    ["a whitespace-only link label", { ...NOTICE, link: { label: "   ", url: "https://close.example/" } }],
+    ["a link label of non-breaking spaces", { ...NOTICE, link: { label: "\u00a0\u00a0", url: "https://close.example/" } }],
+    ["a link label with a newline", { ...NOTICE, link: { label: "Open\nthe close", url: "https://close.example/" } }],
+    ["a link label ending in a newline", { ...NOTICE, link: { label: "Open the close\n", url: "https://close.example/" } }],
+    ["a link label with a tab", { ...NOTICE, link: { label: "Open\tthe close", url: "https://close.example/" } }],
+    ["a link label with DEL", { ...NOTICE, link: { label: "Open\u007f", url: "https://close.example/" } }],
+    ["a link label with a C1 control", { ...NOTICE, link: { label: "Open\u0085", url: "https://close.example/" } }],
     ["an http link", { ...NOTICE, link: { label: "Open", url: "http://close.example/" } }],
     ["a javascript: link", { ...NOTICE, link: { label: "Open", url: "javascript:alert(1)" } }],
     ["a link that is not a URL", { ...NOTICE, link: { label: "Open", url: "close.example/x" } }],
     ["a link URL padded with spaces", { ...NOTICE, link: { label: "Open", url: " https://close.example/ " } }],
+    ["a link URL with an interior tab", { ...NOTICE, link: { label: "Open", url: "https://close.example/a\tb" } }],
+    ["a link URL with an interior newline", { ...NOTICE, link: { label: "Open", url: "https://close.example/a\nb" } }],
+    ["a link URL with an interior space", { ...NOTICE, link: { label: "Open", url: "https://close.example/a b" } }],
+    ["a link URL with a non-breaking space", { ...NOTICE, link: { label: "Open", url: "https://close.example/a\u00a0b" } }],
+    ["a link URL with a C1 control", { ...NOTICE, link: { label: "Open", url: "https://close.example/a\u0085b" } }],
     ["a link URL of 2001 characters", { ...NOTICE, link: { label: "Open", url: httpsOf(2001) } }],
     ["a link with an extra key", { ...NOTICE, link: { label: "Open", url: "https://close.example/", title: "x" } }],
     ["no idempotency key", { ...NOTICE, idempotencyKey: undefined }],
@@ -448,6 +601,46 @@ describe("local validation refuses a bad notice without a request", () => {
     assert.equal(JSON.parse(requests[0].body).text, "fine");
   });
 
+  /** Pollute Object.prototype for one send, and always clean up after it. */
+  async function sendPolluted(key, value, notice) {
+    Object.prototype[key] = value;
+    try {
+      return await client().send(notice);
+    } finally {
+      delete Object.prototype[key];
+    }
+  }
+
+  it("ignores a link inherited from a polluted Object.prototype", async () => {
+    const result = await sendPolluted("link", { label: "Injected", url: "https://elsewhere.example/" }, NOTICE);
+    assert.equal(Object.prototype.link, undefined, "the pollution was not cleaned up");
+    assert.deepEqual(result, { ok: true, status: "queued", noticeId: NOTICE_ID });
+    assert.equal(requests.length, 1);
+    assert.ok(!requests[0].body.includes("Injected"), requests[0].body);
+    assert.ok(!("link" in JSON.parse(requests[0].body)), requests[0].body);
+  });
+
+  it("does not take a missing text from a polluted Object.prototype", async () => {
+    const { text, ...untexted } = NOTICE;
+    const result = await sendPolluted("text", "Injected text", untexted);
+    assert.deepEqual(result, { ok: false, reason: "invalid" });
+    assert.equal(requests.length, 0);
+  });
+
+  it("does not take a missing link URL from a polluted Object.prototype", async () => {
+    const result = await sendPolluted("url", "https://elsewhere.example/", { ...NOTICE, link: { label: "Open" } });
+    assert.deepEqual(result, { ok: false, reason: "invalid" });
+    assert.equal(requests.length, 0);
+  });
+
+  it("does not read fields from a notice's own prototype", async () => {
+    const notice = Object.assign(Object.create({ idempotencyKey: NOTICE.idempotencyKey }), {
+      audience: NOTICE.audience, kind: NOTICE.kind, text: NOTICE.text,
+    });
+    assert.deepEqual(await send(notice), { ok: false, reason: "invalid" });
+    assert.equal(requests.length, 0);
+  });
+
   const accepted = [
     ["an audience of 40 characters", { ...NOTICE, audience: `a${"-".repeat(39)}` }],
     ["a one-letter audience", { ...NOTICE, audience: "d" }],
@@ -456,7 +649,11 @@ describe("local validation refuses a bad notice without a request", () => {
     ["text of exactly 3000 characters", { ...NOTICE, text: "a".repeat(3000) }],
     ["text of 3000 characters padded with spaces", { ...NOTICE, text: `  ${"a".repeat(3000)}  ` }],
     ["one character of text", { ...NOTICE, text: "a" }],
+    ["text ending in CRLF", { ...NOTICE, text: "Burlington's close is waiting.\r\n" }],
+    ["text led and trailed by tabs", { ...NOTICE, text: "\tBurlington's close is waiting.\t" }],
+    ["3000 characters of text inside tabs and CRLFs", { ...NOTICE, text: `\t\r\n${"a".repeat(3000)}\r\n\t` }],
     ["a link label of 80 characters", { ...NOTICE, link: { label: "a".repeat(80), url: "https://close.example/" } }],
+    ["a link label with inner and outer spaces", { ...NOTICE, link: { label: " Open the close ", url: "https://close.example/" } }],
     ["a link URL of exactly 2000 characters", { ...NOTICE, link: { label: "Open", url: httpsOf(2000) } }],
     ["an idempotency key of 200 characters", { ...NOTICE, idempotencyKey: "a".repeat(200) }],
     ["an idempotency key using every allowed symbol", { ...NOTICE, idempotencyKey: "Close:2026-12-11_burlington.v2" }],
@@ -476,6 +673,49 @@ describe("local validation refuses a bad notice without a request", () => {
     assert.equal(httpsOf(2000).length, 2000);
     assert.equal(httpsOf(2001).length, 2001);
     assert.equal(`a${"-".repeat(39)}`.length, 40);
+  });
+});
+
+// --- body size -------------------------------------------------------------------
+
+describe("a body over 16384 bytes is refused locally as too_large", () => {
+  /** NOTICE with text "a" and then spaces, so its body is exactly `bytes` long. */
+  const ofBytes = (bytes) => {
+    const overhead = Buffer.byteLength(JSON.stringify({ ...NOTICE, text: "a" }));
+    return { ...NOTICE, text: `a${" ".repeat(bytes - overhead)}` };
+  };
+  const tooLarge = [
+    ["3000 characters of text padded with 14000 spaces", { ...NOTICE, text: `${"a".repeat(3000)}${" ".repeat(14_000)}` }],
+    ["3000 lone surrogates, each escaped to six bytes", { ...NOTICE, text: "\ud800".repeat(3000) }],
+    ["a body that is short in characters but long in UTF-8 bytes", { ...NOTICE, text: `${"\u20ac".repeat(3000)}${" ".repeat(8000)}` }],
+    ["a body of 16385 bytes", ofBytes(16_385)],
+  ];
+
+  it("the fixtures are the sizes they claim", () => {
+    const size = (notice) => Buffer.byteLength(JSON.stringify(notice));
+    assert.equal(size(ofBytes(16_384)), 16_384);
+    assert.equal(size(ofBytes(16_385)), 16_385);
+    const short = tooLarge[2][1];
+    assert.ok(JSON.stringify(short).length <= 16_384 && size(short) > 16_384, "characters and bytes must disagree");
+    assert.equal(tooLarge[1][1].text.length, 3000);
+  });
+
+  for (const [name, notice] of tooLarge) {
+    it(`refuses ${name}, with no request`, async () => {
+      const result = await send(notice);
+      assert.deepEqual(result, { ok: false, reason: "too_large" });
+      assert.equal(requests.length, 0, "an oversized notice reached the server");
+      const lines = sendLines();
+      assert.equal(lines.length, 1, "one notice_send line per send");
+      assert.equal(lines[0].outcome, "too_large");
+      assert.equal(lines[0].http_status, undefined);
+    });
+  }
+
+  it("sends a body of exactly 16384 bytes", async () => {
+    const result = await send(ofBytes(16_384));
+    assert.deepEqual(result, { ok: true, status: "queued", noticeId: NOTICE_ID });
+    assert.equal(Buffer.byteLength(requests[0].body), 16_384);
   });
 });
 

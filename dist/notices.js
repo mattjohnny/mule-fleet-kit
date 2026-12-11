@@ -3,8 +3,8 @@
 // An app never talks to Slack. It hands a short notice to Mule Notify, which
 // owns the Slack token, maps a named audience (`directors`) to a channel, keeps
 // an outbox and posts it. This is the calling side of that contract (Mule
-// Notify notice contract v1, shared with mule-notify; both sides implement the
-// same rules).
+// Notify notice contract v1 with its Amendment 1, shared with mule-notify; both
+// sides implement the same rules).
 //
 //   const notices = createNoticeClient({
 //     url: process.env.MULE_NOTIFY_URL,
@@ -31,7 +31,11 @@
 //                               multiply with the job's own.
 //   it checks locally first     A notice the server would refuse with 400 is
 //                               refused here, with no request, so a bad notice
-//                               is a fast, local `invalid`.
+//                               is a fast, local `invalid`; a body over the
+//                               server's 16 KB limit is a local `too_large`.
+//   it times out on its own     The deadline races the request and the body
+//                               read, so a fetch that ignores the abort signal
+//                               cannot hold `send` past `timeoutMs`.
 //   it logs one line, without   One `notice_send` line per send: audience, kind,
 //   the notice                  outcome and HTTP status. Never the text, the
 //                               link, the key or the idempotency key (standard
@@ -44,21 +48,26 @@
 // success. Redirects are not followed, so the key and the notice go only to
 // the configured host.
 import { logEvent } from "./telemetry.js";
-const DEFAULT_TIMEOUT_MS = 10_000;
+/** Longer than the server's own 10 s, so a slow server answers 503 first. */
+const DEFAULT_TIMEOUT_MS = 15_000;
 /** setTimeout's own ceiling; a longer delay fires at once. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 /** Every documented response is well under 200 bytes. */
 const MAX_RESPONSE_BYTES = 8 * 1024;
+/** The server's request body limit, in UTF-8 bytes of the JSON body. */
+const MAX_BODY_BYTES = 16_384;
 const AUDIENCE = /^[a-z][a-z0-9-]{0,39}$/;
 const KIND = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/;
 const KIND_MAX = 100;
 const TEXT_MAX = 3000;
-/** Unicode Cc (C0, DEL and C1), except the newline the contract allows. */
+/** Unicode Cc (C0, DEL and C1), except the newline the contract allows in text. */
 const CONTROL_EXCEPT_NEWLINE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
+/** Unicode Cc (C0, DEL and C1), the newline included. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const LABEL_MAX = 80;
 const LINK_URL_MAX = 2000;
-/** ASCII whitespace and control characters, which a URL parser silently strips. */
-const URL_SPACE_OR_CONTROL = /[\u0000- \u007f]/;
+/** Whitespace (JS `\s`) and Unicode Cc, which a URL parser strips or encodes. */
+const URL_SPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9:._-]{1,200}$/;
 const NOTICE_ID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
 /** Visible ASCII only: anything else cannot travel in an Authorization header. */
@@ -86,7 +95,12 @@ const MALFORMED_LINK = Symbol("malformed link");
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+/** An own property, or `undefined`: a polluted prototype must not fill a field. */
+function own(value, key) {
+    return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : undefined;
+}
 function snapshotLink(value) {
+    // `link: null` is refused, as the server refuses it; only an absent link is none.
     if (value === undefined)
         return undefined;
     if (!isRecord(value))
@@ -94,7 +108,7 @@ function snapshotLink(value) {
     for (const key of Object.keys(value))
         if (!LINK_KEYS.has(key))
             return MALFORMED_LINK;
-    return { label: value.label, url: value.url };
+    return { label: own(value, "label"), url: own(value, "url") };
 }
 /**
  * Copy the notice once, so a getter cannot pass validation with one value and
@@ -109,11 +123,11 @@ function snapshotNotice(value) {
             if (!NOTICE_KEYS.has(key))
                 return undefined;
         return {
-            audience: value.audience,
-            kind: value.kind,
-            text: value.text,
-            link: snapshotLink(value.link),
-            idempotencyKey: value.idempotencyKey,
+            audience: own(value, "audience"),
+            kind: own(value, "kind"),
+            text: own(value, "text"),
+            link: snapshotLink(own(value, "link")),
+            idempotencyKey: own(value, "idempotencyKey"),
         };
     }
     catch {
@@ -127,13 +141,21 @@ function wellFormedAudience(value) {
 function wellFormedKind(value) {
     return typeof value === "string" && value.length <= KIND_MAX && KIND.test(value);
 }
+/** Checked once trimmed (so a trailing `\r\n` is fine); sent untrimmed. */
 function wellFormedText(value) {
     if (typeof value !== "string")
         return false;
-    if (CONTROL_EXCEPT_NEWLINE.test(value))
+    const trimmed = value.trim();
+    if (CONTROL_EXCEPT_NEWLINE.test(trimmed))
         return false;
-    const length = value.trim().length;
+    const length = trimmed.length;
     return length >= 1 && length <= TEXT_MAX;
+}
+function wellFormedLabel(value) {
+    return typeof value === "string"
+        && value.length >= 1 && value.length <= LABEL_MAX
+        && /\S/.test(value)
+        && !CONTROL.test(value);
 }
 function wellFormedLinkUrl(value) {
     if (typeof value !== "string" || value.length > LINK_URL_MAX)
@@ -153,9 +175,7 @@ function wellFormedLink(value) {
         return true;
     if (value === MALFORMED_LINK)
         return false;
-    return typeof value.label === "string"
-        && value.label.length >= 1 && value.label.length <= LABEL_MAX
-        && wellFormedLinkUrl(value.url);
+    return wellFormedLabel(value.label) && wellFormedLinkUrl(value.url);
 }
 function wellFormedIdempotencyKey(value) {
     return typeof value === "string" && IDEMPOTENCY_KEY.test(value);
@@ -199,8 +219,13 @@ function noticeEndpoint(url) {
         path = path.slice(0, -1);
     return `${parsed.origin}${path}/v1/notices`;
 }
-/** Read at most MAX_RESPONSE_BYTES; `undefined` when the body is larger. */
-async function readBounded(response) {
+/** What the deadline resolves to: the time is up. */
+const TIMED_OUT = Symbol("timed out");
+/**
+ * Read at most MAX_RESPONSE_BYTES; `undefined` when the body is larger, and
+ * TIMED_OUT when the deadline passes first, even if the body ignores the abort.
+ */
+async function readBounded(response, deadline) {
     const stream = response.body;
     if (stream === null)
         return new Uint8Array(0);
@@ -208,7 +233,13 @@ async function readBounded(response) {
     const chunks = [];
     let total = 0;
     for (;;) {
-        const { done, value } = await reader.read();
+        const next = await Promise.race([reader.read(), deadline]);
+        if (next === TIMED_OUT) {
+            // Stop waiting on a body that ignored the abort, and release it.
+            reader.cancel().catch(() => undefined);
+            return TIMED_OUT;
+        }
+        const { done, value } = next;
         if (done)
             break;
         total += value.byteLength;
@@ -226,6 +257,15 @@ async function readBounded(response) {
         offset += chunk.byteLength;
     }
     return bytes;
+}
+/** Release the body of a response nobody will read; never throws. */
+function discard(response) {
+    try {
+        response.body?.cancel().catch(() => undefined);
+    }
+    catch {
+        // Not a real Response (an injected fetch): nothing to release.
+    }
 }
 /** The parsed JSON body, or `undefined` for anything that is not UTF-8 JSON. */
 function parseBody(bytes) {
@@ -307,19 +347,37 @@ export function createNoticeClient(options) {
             return finish(notice, { ok: false, reason: "invalid" });
         }
         const body = requestBody(notice);
+        if (Buffer.byteLength(body, "utf8") > MAX_BODY_BYTES) {
+            return finish(notice, { ok: false, reason: "too_large" });
+        }
         const fetchImpl = (fetchOption ?? globalThis.fetch);
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        let timer;
+        // Resolves when the time is up, whether or not fetch honours the abort.
+        const deadline = new Promise((resolve) => {
+            timer = setTimeout(() => {
+                controller.abort();
+                resolve(TIMED_OUT);
+            }, timeoutMs);
+        });
+        // An async function, so a fetch that throws synchronously rejects instead.
+        const request = (async () => fetchImpl(endpoint, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+            body,
+            // A redirect must not carry the key and the notice somewhere else.
+            redirect: "manual",
+            signal: controller.signal,
+        }))();
         let response;
         try {
-            response = await fetchImpl(endpoint, {
-                method: "POST",
-                headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-                body,
-                // A redirect must not carry the key and the notice somewhere else.
-                redirect: "manual",
-                signal: controller.signal,
-            });
+            const first = await Promise.race([request, deadline]);
+            if (first === TIMED_OUT) {
+                // The fetch ignored the abort. If it answers after all, let it go.
+                request.then(discard, () => undefined);
+                return finish(notice, { ok: false, reason: "timeout" });
+            }
+            response = first;
         }
         catch {
             clearTimeout(timer);
@@ -329,9 +387,11 @@ export function createNoticeClient(options) {
         try {
             status = response.status;
             const retryAfter = response.headers.get("retry-after");
-            // The timer still runs: a server that sends headers and then stalls
+            // The deadline still runs: a server that sends headers and then stalls
             // times out like one that never answers.
-            const bytes = await readBounded(response);
+            const bytes = await readBounded(response, deadline);
+            if (bytes === TIMED_OUT)
+                return finish(notice, { ok: false, reason: "timeout", httpStatus: status }, status);
             const result = classify(status, parseBody(bytes), retryAfter);
             return finish(notice, result, status);
         }

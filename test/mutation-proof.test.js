@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { after, describe, test } from "node:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -219,4 +219,75 @@ test("rejects absent or truncated event streams", () => {
     [{ type: "test:fail" }]).outcome, "invalid");
   assert.equal(classifyMutation(buildOK, proof.record,
     [proof.events.at(-1), ...proof.events.slice(0, -1)]).outcome, "invalid");
+});
+
+// Node's runner can type a failed file's wrapper from an incompletely parsed
+// child stream (see racedFileWrappers in scripts/mutation-proof.mjs). The real
+// event stream CI recorded for mutant 25 in run 48868593402 is kept verbatim.
+test("classifies CI run 48868593402's mutant-25 stream, with its raced file wrapper, as killed", () => {
+  const recorded = new URL("./fixtures/ci-48868593402-mutation-25-events.jsonl", import.meta.url);
+  const events = fs.readFileSync(recorded, "utf8").split(/\r?\n/).filter(Boolean).map(JSON.parse);
+  const wrapper = events.find((event) => event.type === "test:fail"
+    && event.data.name === "test/caller-attribution.test.js");
+  assert.equal(wrapper.data.details.error.failureType, "testCodeFailure", "the fixture must hold the raced wrapper");
+  const testRecord = { status: 1, signal: null, errorCode: null, error: null };
+  assert.deepEqual(classifyMutation(buildOK, testRecord, events),
+    { outcome: "killed", reason: "test-body assertion failed after a successful build" });
+});
+
+describe("a raced file wrapper around a real body assertion", () => {
+  /** A real two-file run, one file killed by a body assertion, one green. */
+  const proof = expectOutcome("raced-wrapper-base", [assertBody, greenBody], "killed");
+  const fileOf = (index) => proof.events.find((event) => event.type === "test:summary"
+    && event.data.file?.endsWith(`case-${index}.test.mjs`)).data.file;
+  const wrapperFor = (file, error = {}) => ({
+    type: "test:fail",
+    data: {
+      name: file, nesting: 0, testNumber: 3, line: 1, column: 1, file,
+      details: { duration_ms: 1, type: "test", error: {
+        name: "Error", code: "ERR_TEST_FAILURE", failureType: "testCodeFailure", message: "test failed",
+        exitCode: 1, signal: null, cause: { thrownValueType: "string" }, ...error,
+      } },
+    },
+  });
+  /** The run as Node reports it when the race happens: wrappers counted in the run summary only. */
+  function raced(wrappers, { bump = wrappers.length } = {}) {
+    const events = structuredClone(proof.events);
+    const summary = events.pop();
+    summary.data.counts.tests += bump;
+    summary.data.counts.failed += bump;
+    summary.data.counts.topLevel += bump;
+    return [...events, ...wrappers, summary];
+  }
+  const classify = (events) => classifyMutation(buildOK, proof.record, events).outcome;
+
+  test("is killed when the wrapper names the file that failed through its tests", () => {
+    assert.equal(classify(proof.events), "killed");
+    assert.equal(classify(raced([wrapperFor(fileOf(0))])), "killed");
+  });
+
+  test("is invalid around a file whose own tests passed", () => {
+    assert.equal(classify(raced([wrapperFor(fileOf(1))])), "invalid");
+  });
+
+  test("is invalid with another exit code, a signal or another message", () => {
+    assert.equal(classify(raced([wrapperFor(fileOf(0), { exitCode: 7 })])), "invalid");
+    assert.equal(classify(raced([wrapperFor(fileOf(0), { exitCode: 1, signal: "SIGTERM" })])), "invalid");
+    assert.equal(classify(raced([wrapperFor(fileOf(0), { message: "boom" })])), "invalid");
+    assert.equal(classify(raced([wrapperFor(fileOf(0), { failureType: "uncaughtException" })])), "invalid");
+  });
+
+  test("is invalid when the wrapper is not the file's own line-1 wrapper", () => {
+    const moved = wrapperFor(fileOf(0));
+    moved.data.line = 2;
+    assert.equal(classify(raced([moved])), "invalid");
+    const renamed = wrapperFor(fileOf(0));
+    renamed.data.name = "another.test.mjs";
+    assert.equal(classify(raced([renamed])), "invalid");
+  });
+
+  test("is invalid with two wrappers for one file, or counts that do not include it", () => {
+    assert.equal(classify(raced([wrapperFor(fileOf(0)), wrapperFor(fileOf(0))])), "invalid");
+    assert.equal(classify(raced([wrapperFor(fileOf(0))], { bump: 0 })), "invalid");
+  });
 });

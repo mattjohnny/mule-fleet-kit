@@ -1,6 +1,89 @@
 # Changelog
 
-## 0.7.0 — unreleased (tagged on the reviewed merge commit)
+## 0.8.0 — unreleased (tagged on the reviewed merge commit)
+
+A minor release with one additive export and no change to any existing one:
+the calling side of the Mule Notify notice contract (v1, written 2026-12-11 and
+shared with mule-notify, which implements the server side against the same
+text), with the contract's Amendment 1 (the same day, after independent
+review). An app posts a Slack notice through Mule Notify and never holds a Slack
+token. Every app moves to it within a week of the tag (standard #18).
+
+- `createNoticeClient({ url, key, timeoutMs?, fetch? })` returns
+  `{ send(notice) }`. Notices go to `<url>/v1/notices` as a `POST` with
+  `Authorization: Bearer <key>` and a JSON body of exactly the contract's
+  keys. New type exports: `Notice`, `NoticeLink`, `NoticeClient`,
+  `NoticeClientOptions`, `NoticeResult` and `NoticeFailureReason`.
+  - **`send` never throws and never retries.** Every remote, network and
+    timeout failure comes back as `{ ok: false, reason }`, with `httpStatus`
+    when a response arrived and `retryAfterSeconds` on a 429 that sent a
+    whole-second `Retry-After`. The caller's job retries with the same
+    idempotency key, so a retry after a lost response is answered
+    `duplicate`, not posted twice.
+  - It checks the notice locally first, with the contract's rules, and
+    refuses a bad one as `invalid` without making a request. Text is checked
+    once trimmed: 1 to 3000 characters and no control character but `\n`, so
+    a trailing `\r\n` is accepted and an inner `\r` or tab is refused; the
+    untrimmed text is what is sent. A link label is 1 to 80 characters, not
+    only whitespace, with no control character at all, `\n` included. A link
+    URL is `https:`, at most 2000 characters, with no whitespace or control
+    character anywhere. `link: null` is refused (an absent link is fine).
+    Unknown keys, on the notice or the link, are refused, as the server
+    refuses them. Only own properties are read, so a polluted
+    `Object.prototype` cannot add a link or fill a missing field, and each is
+    read once, so a getter cannot pass the check with one value and send
+    another.
+  - A JSON body over 16384 UTF-8 bytes (`Buffer.byteLength`) is refused
+    locally as `too_large`, with no request: text padded past the limit with
+    spaces, or 3000 lone surrogates (six bytes each once escaped), passes the
+    3000-character rule but not this one.
+  - The status and the documented body must agree. A success without a
+    well-formed notice ID, a 202 that says `duplicate`, an error status
+    without its documented error code (a proxy's HTML page, another
+    service), an undocumented status, or a body that is not UTF-8 JSON is
+    `unexpected`, never a success.
+  - The response is read to 8 KiB at most; a larger body is cancelled and is
+    `unexpected`. Redirects are not followed, so the key and the notice go
+    only to the configured host.
+  - The timeout (default 15 seconds, longer than the server's own 10, so a
+    slow server shows as its `unavailable` rather than a client `timeout`)
+    covers the whole exchange: a server that sends headers and then stalls
+    times out like one that never answers. The deadline races the request
+    and each body read, so it does not depend on `fetch` honouring the abort
+    signal; a body that outlives it, or an answer that arrives after it, is
+    cancelled, and nothing it leaves behind is an unhandled rejection.
+  - Bad options throw a `TypeError` at startup: a `url` that is not `https:`
+    (or `http:` to `localhost`, `127.0.0.1` or `::1`), or carries
+    credentials, a query or a fragment; a `key` that is empty or not visible
+    ASCII; a `timeoutMs` that is not a whole number from 1 to 2147483647; a
+    `fetch` that is not a function. No message repeats the key.
+  - One `notice_send` line per send: `audience`, `kind`, `outcome` (the
+    status or the reason) and `http_status`, at `info` on success and `warn`
+    otherwise. Never the text, the link, the key or the idempotency key
+    (standard #17). An audience or kind that is not well formed is left out
+    of the line rather than logged raw.
+- Tests run against real Express over a real socket for every documented
+  response, a timeout, a stalled body, a refused and a dropped connection, and
+  each local refusal with no request reaching the server. A fetch that ignores
+  the abort signal is the real fetch over the real socket with the signal
+  dropped; the one hand-built body (a cancel that rejects) runs in a child
+  process under `--unhandled-rejections=strict`.
+- Mutation gate: 49 new mutants (220 in all), including the key, text, link
+  and idempotency key reaching the log, local validation skipped, a 409 read
+  as a success, a throw on a network failure, no timeout, `http:` allowed to
+  a non-local host, each Amendment 1 rule, the local size check, a deadline
+  that waits on a fetch or body that ignores the signal, a body not
+  cancelled, a timer left running, the global fetch captured at creation, and
+  a non-fatal UTF-8 decoder.
+- Mutation harness: `classifyMutation` no longer calls a run invalid when
+  Node's runner reports a failed file's wrapper as one more failed test
+  because the child's last messages were still unparsed when it exited (CI
+  run 48868593402, mutant 25). Only that exact wrapper shape, around a file
+  whose own tests failed, is accepted; anything else stays invalid.
+- CI: the verify job's timeout is 75 minutes, up from 45 (the gate took
+  38m16s of 45 at 195 mutants).
+
+## 0.7.0 — 2026-12-06
 
 A minor release with two additive exports and no change to any existing one
 (fleet-kit-to-standard ticket 08, run mule-workspace#646;

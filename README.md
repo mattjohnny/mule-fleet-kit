@@ -3,16 +3,20 @@
 Shared infrastructure for The Mule's app fleet. Use the kit's Render caller
 attribution, structured logging, error telemetry, terminal error handler,
 tracked jobs and heartbeats, business calendar, and audit-event shape across
-apps. Each app owns
+apps, and post Slack notices through Mule Notify. Each app owns
 its routes, thresholds, roles, and responses.
 
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.7.0
+npm install github:mattjohnny/mule-fleet-kit#v0.8.0
 ```
 
-**v0.7.0** adds two exports and changes none: an
+**v0.8.0** adds one export and changes none:
+[`createNoticeClient`](#slack-notices-through-mule-notify), the calling side
+of the Mule Notify notice contract, so an app can post a Slack notice without
+holding a Slack token. Its `send` never throws and never retries.
+**v0.7.0**, released 2026-12-06, added two exports and changed none: an
 [`onHeadersSent` hook](#releasing-per-request-work-onheaderssent) on the
 terminal error handler, so an app can release its drain token before a broken
 response's socket is destroyed, and
@@ -431,6 +435,70 @@ await inTransaction(pool, async (client) => {
     Unusual mixed casing can slip past it (`AuThHeaders`) or catch a harmless
     name (`tipTokenS`).
 
+## Slack notices through Mule Notify
+
+An app never talks to Slack. It hands a short notice to Mule Notify, which
+holds the Slack token, maps a named audience to a channel, and posts the
+notice from its outbox. This is the calling side of the Mule Notify notice
+contract (v1 with its Amendment 1), which mule-notify implements on the server
+side.
+
+```ts
+import { createNoticeClient } from "@mule/fleet-kit";
+
+// Once, at startup. Bad options throw a TypeError here, not on the first send.
+const notices = createNoticeClient({
+  url: process.env.MULE_NOTIFY_URL!,  // https:, or http: to localhost
+  key: process.env.MULE_NOTIFY_KEY!,  // this app's key; never logged
+});
+
+const result = await notices.send({
+  audience: "directors",                    // ^[a-z][a-z0-9-]{0,39}$
+  kind: "operations.signoff-waiting",       // dotted, at most 100 characters
+  text: "Burlington's close for Dec 11 is waiting for sign-off.",
+  link: { label: "Open the close", url: "https://close.example/burlington" },
+  idempotencyKey: "signoff-waiting:burlington:2026-12-11",
+});
+if (!result.ok) {
+  // result.reason: invalid, unauthorized, forbidden, conflict, too_large,
+  // rate_limited (with retryAfterSeconds when sent), unavailable, timeout,
+  // network or unexpected. httpStatus is set when a response arrived.
+}
+```
+
+- **`send` never throws.** A notice is a side effect of real work, and a
+  Slack outage must not fail the close it was telling people about.
+- **It never retries.** Retry from your job, **with the same idempotency
+  key**: if the first attempt reached Mule Notify and only the answer was
+  lost, the retry comes back `duplicate` (with the first notice's ID) rather
+  than posting twice. Reusing a key for a *different* notice is `conflict`.
+- **It checks the notice before sending.** A notice the server would refuse
+  is `invalid`, and no request is made: a malformed field; text that, once
+  trimmed, is empty, over 3000 characters, or holds a control character other
+  than `\n` (so a trailing `\r\n` is fine, an inner `\r` or tab is not; the
+  text is sent as given, untrimmed); a link label that is empty, over 80
+  characters, only whitespace, or holds any control character, `\n`
+  included; a link URL that is not `https:`, is over 2000 characters, or
+  holds whitespace or a control character anywhere; `link: null`; an unknown
+  key on the notice or the link. Only the notice's and the link's own
+  properties are read, so a polluted `Object.prototype` cannot add a link.
+- **A body over 16384 bytes is `too_large`, locally.** The JSON body is
+  measured in UTF-8 bytes (a lone surrogate counts as its six-byte escape),
+  and one over the server's 16 KB limit is refused with no request.
+- **A response must be the documented one to count.** The status and its
+  documented body must agree; anything else (a proxy's HTML error page,
+  another service, a body over 8 KiB) is `unexpected`, never a success.
+  Redirects are not followed.
+- **The timeout** (`timeoutMs`, default 15 seconds, longer than the
+  server's own 10, so a slow server answers `unavailable` first) covers the
+  whole exchange, headers and body. It does not depend on `fetch` honouring
+  the abort signal: an injected `fetch` that never answers, or a body that
+  never ends, still comes back `timeout` on time, and the body is cancelled.
+- **One `notice_send` line per send**, with `audience`, `kind`, `outcome`
+  and `http_status` only. The text, the link, the key and the idempotency key
+  never reach the log: notice text names staff and stores, and a caller may
+  build an idempotency key from either.
+
 ## Events
 
 | event | level | when |
@@ -444,6 +512,7 @@ await inTransaction(pool, async (client) => {
 | `job_failed` | error | `runTrackedJob`, then re-thrown |
 | `heartbeat_ping_failed` | warn | the ping failed; the heartbeat itself is the alert |
 | `terminal_error_hook_failed` | error | the app's `onHeadersSent` hook threw or rejected; the socket was still destroyed |
+| `notice_send` | info on success, `warn` otherwise | every `send` of a notice client, including a local refusal |
 
 Every line carries `timestamp`, `level`, `event`, `build`, `service_id` and
 `instance_id`, and a caller field cannot overwrite any of them — a colliding key
@@ -548,7 +617,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 155 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 195 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

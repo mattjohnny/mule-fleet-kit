@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import http from "node:http";
+import { fileURLToPath } from "node:url";
 import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import express from "express";
 
@@ -461,7 +462,7 @@ describe("timeout and network failures never throw", () => {
 
   it("leaves no unhandled rejection behind, under --unhandled-rejections=strict", () => {
     const script = new URL("./fixtures/notice-strict-rejections.mjs", import.meta.url);
-    const child = spawnSync(process.execPath, ["--unhandled-rejections=strict", script.pathname], {
+    const child = spawnSync(process.execPath, ["--unhandled-rejections=strict", fileURLToPath(script)], {
       encoding: "utf8", timeout: 20_000,
     });
     assert.equal(child.error, undefined, String(child.error));

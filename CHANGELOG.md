@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 — unreleased (tagged on the reviewed merge commit)
+## 0.8.0 — 2026-12-12
 
 A minor release with one additive export and no change to any existing one:
 the calling side of the Mule Notify notice contract (v1, written 2026-12-11 and

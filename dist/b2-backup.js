@@ -170,7 +170,9 @@ export async function createB2BackupClient(config, signal) {
     checkLock(bucket.fileLockConfiguration);
     let target;
     async function upload(input, key, contentType) {
-        if (!Buffer.isBuffer(input) || !input.length || input.length > MAX_OBJECT ||
+        // Legacy archives can contain zero-byte documents. Verify those too.
+        // The archive writer separately refuses empty snapshots and stream parts.
+        if (!Buffer.isBuffer(input) || input.length > MAX_OBJECT ||
             !validPath(key) || !key.startsWith(prefix) || !/^[\x20-\x7e]{1,128}$/.test(contentType))
             fail("invalid_upload");
         checkSignal(signal);

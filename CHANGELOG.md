@@ -11,7 +11,7 @@
 - Added `createDailyBackupSchedule` for persistent, single-process daily jobs
   with catch-up, retries, shutdown and drain. Apps retain their own snapshot
   policy, sanitation, storage lifetime and restore checks.
-- Added loopback transfer tests and timing tests with 27 mutation cases.
+- Added loopback transfer tests and timing tests with 29 mutation cases.
   These tests do not establish that a cloud backup or recovery succeeded.
 
 ## 0.8.0 — 2026-12-12

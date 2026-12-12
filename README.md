@@ -310,6 +310,7 @@ It is limited to 8 MiB and contains every data object in input order. Only
 after the manifest passes the same read-back checks does `pingHeartbeat` run.
 The `verified` result carries `runId`, data object count (`files`), data byte
 count (`bytes`), and `manifest` with the file ID and SHA-256 to pin for a drill.
+The `offsite_archive_verified` log records the run ID and manifest SHA-256 outside the bucket. Compare this digest with the downloaded manifest before recovery.
 A failed ping logs a warning and leaves monitoring to detect the missing ping.
 An enabled job throws `BackupUploadError` with a fixed code on validation,
 transfer or verification failure. Ignore incomplete remote runs. Recheck the
@@ -318,7 +319,8 @@ restore procedure and business-data checks.
 
 For an existing archive format, `await createB2BackupClient(config, signal)`
 returns a client with `upload(bytes, fullKey, contentType)`. Upload objects
-sequentially, each up to 64 MiB. The same scope, encryption and read-back
+sequentially, each up to 64 MiB. The object client also verifies legacy
+zero-byte documents. The same scope, encryption and read-back
 checks apply. The caller owns the completion marker, run budget, receipt
 and success heartbeat. Keep the app's format and recovery checks together.
 
@@ -711,7 +713,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 247 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 249 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

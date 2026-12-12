@@ -1545,6 +1545,18 @@ const MUTATIONS = [
     from: "lastDay = day;\n    try {\n      recordReceipt(receiptPath, day);",
     to: "try {\n      recordReceipt(receiptPath, day);\n      lastDay = day;",
   },
+  {
+    name: "backup upload rejects legacy zero-byte documents in the low-level client",
+    file: "b2-backup.ts",
+    from: "!Buffer.isBuffer(input) || input.length > MAX_OBJECT",
+    to: "!Buffer.isBuffer(input) || !input.length || input.length > MAX_OBJECT",
+  },
+  {
+    name: "backup upload logs a different manifest digest from the verified bytes",
+    file: "backup-archive.ts",
+    from: "manifest_sha256: sha256",
+    to: 'manifest_sha256: "0".repeat(64)',
+  },
 ];
 
 // Keep evidence outside the package, and never overwrite an earlier campaign.

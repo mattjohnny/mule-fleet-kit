@@ -230,6 +230,21 @@ test("Workback object layout and hashes survive explicit retry with a fresh uplo
   await assert.rejects(client.upload(data, prefix + "test", "application/pdf"), { code: "invalid_upload" });
 });
 
+test("the object client verifies a legacy empty document and rejects a false zero-byte receipt", async () => {
+  const client = await createB2BackupClient(config, new AbortController().signal);
+  const key = prefix + "legacy/documents/empty.pdf";
+  const data = Buffer.alloc(0);
+  const result = await client.upload(data, key, "application/pdf").catch((error) => error.code);
+  assert.deepEqual(result, { key, fileId: "v_0", bytes: 0, sha1: digest("sha1", data), sha256: digest("sha256", data) });
+  assert.deepEqual(state.objects.map((o) => o.body), [data]);
+  assert.equal(state.calls.at(-1), "b2_download_file_by_id");
+  state.metadata = "forged";
+  await assert.rejects(client.upload(data, key, "application/pdf"), { code: "download_integrity_mismatch" });
+  state.receipt = { contentLength: 1 };
+  await assert.rejects(client.upload(data, key, "application/pdf"), { code: "upload_receipt_mismatch" });
+  assert.deepEqual(state.errors, []);
+});
+
 test("an unknown write outcome or an excessive retry delay is never replayed", async () => {
   for (const [failure, code] of [
     [{ drop: true }, "transport_failed_or_timed_out"],
@@ -290,7 +305,9 @@ test("unsafe, oversized, duplicate, empty or interrupted inventories cannot publ
   assert.equal(state.objects.length, 1);
 });
 
-test("the exact stored version of every part and final manifest is hashed before a single heartbeat", async () => {
+test("the exact stored version of every part and final manifest is hashed before a single heartbeat", async (t) => {
+  const events = [];
+  t.mock.method(console, "log", line => events.push([JSON.parse(line), state.calls.at(-1)]));
   const pdf = Buffer.from("%PDF-1.7\n%%EOF\n");
   async function* inventory() {
     yield part;
@@ -304,6 +321,13 @@ test("the exact stored version of every part and final manifest is hashed before
   const root = prefix + result.runId + "/";
   assert.deepEqual(state.objects.map((o) => o.fileName), [root + part.path, root + "docs/01.pdf.part-000001", root + manifest]);
   const last = state.objects.at(-1);
+  assert.equal(events.length, 1);
+  const [[event, lastRequest]] = events;
+  assert.equal(lastRequest, "b2_download_file_by_id");
+  assert.equal(event.event, "offsite_archive_verified");
+  assert.equal(event.run_id, result.runId);
+  assert.equal(event.manifest_sha256, digest("sha256", last.body));
+  assert.doesNotMatch(JSON.stringify(event), /credential|test-token|database\.db|https:/);
   assert.deepEqual(result.manifest, { fileId: last.fileId, sha256: digest("sha256", last.body) });
   assert.deepEqual(JSON.parse(last.body), {
     schema: 1, app, runId: result.runId,

@@ -3,6 +3,7 @@
 // This module never opens files, walks directories, or chooses a retention policy.
 import { randomBytes } from "node:crypto";
 import { BackupUploadError, checkSignal, createB2BackupClient, fail, validPath } from "./b2-backup.js";
+import { logEvent } from "./telemetry.js";
 import { pingHeartbeat } from "./jobs.js";
 const MIB = 1024 * 1024;
 const PART_BYTES = 8 * MIB;
@@ -124,6 +125,9 @@ export async function uploadBackupArchive(options) {
         fail("backup_too_large");
     const { fileId, sha256 } = await client.upload(manifest, root + MANIFEST, "application/json");
     checkSignal(signal);
+    // Pin completion outside the bucket. A replacement can carry matching
+    // metadata of its own, but cannot reproduce this digest for different bytes.
+    logEvent("info", "offsite_archive_verified", { run_id: runId, manifest_sha256: sha256 });
     await pingHeartbeat(heartbeat, "offsite-backup");
     return { status: "verified", runId, files: objects.length, bytes: total, manifest: { fileId, sha256 } };
 }

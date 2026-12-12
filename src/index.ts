@@ -129,3 +129,25 @@ export {
   type NoticeLink,
   type NoticeResult,
 } from "./notices.js";
+
+export {
+  BackupUploadError,
+  createB2BackupClient,
+  type B2BackupClient,
+  type B2BackupConfig,
+  type VerifiedBackupObject,
+} from "./b2-backup.js";
+
+export {
+  backupFileParts,
+  uploadBackupArchive,
+  type BackupArchiveOptions,
+  type BackupArchiveResult,
+  type BackupPart,
+} from "./backup-archive.js";
+
+export {
+  createDailyBackupSchedule,
+  type DailyBackupOptions,
+  type DailyBackupSchedule,
+} from "./backup-schedule.js";

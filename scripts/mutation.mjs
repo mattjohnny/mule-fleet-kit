@@ -1382,6 +1382,181 @@ const MUTATIONS = [
     from: "  const local = LOCAL_HOSTS.has(parsed.hostname);",
     to: "  const local = true;",
   },
+  // --- 0.9.0: verified off-site backup and daily scheduler ---
+  {
+    name: "backup upload permits an extra capability",
+    file: "b2-backup.ts",
+    from: "caps.length !== REQUIRED.length || ",
+    to: "",
+  },
+  {
+    name: "backup upload permits a wider key prefix",
+    file: "b2-backup.ts",
+    from: "allowed.namePrefix !== prefix ||",
+    to: "",
+  },
+  {
+    name: "backup upload ignores bucket privacy",
+    file: "b2-backup.ts",
+    from: " || bucket.bucketType !== \"allPrivate\"",
+    to: "",
+  },
+  {
+    name: "backup upload accepts missing lock policy",
+    file: "b2-backup.ts",
+    from: "  checkLock(bucket.fileLockConfiguration);",
+    to: "",
+  },
+  {
+    name: "backup upload accepts a governance lock",
+    file: "b2-backup.ts",
+    from: "retention.mode !== \"compliance\" || ",
+    to: "",
+  },
+  {
+    name: "backup upload allows arbitrary upload hosts",
+    file: "b2-backup.ts",
+    from: "      !/^[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:backblazeb2\\.com|backblaze\\.com)$/.test(url.hostname) ||",
+    to: "",
+  },
+  {
+    name: "backup upload accepts an unencrypted receipt",
+    file: "b2-backup.ts",
+    from: "encryption.mode !== \"SSE-B2\" || ",
+    to: "",
+  },
+  {
+    name: "backup upload accepts another file name",
+    file: "b2-backup.ts",
+    from: "receipt.fileName !== key || ",
+    to: "",
+  },
+  {
+    name: "backup upload accepts another stored version",
+    file: "b2-backup.ts",
+    from: "response.headers.get(\"x-bz-file-id\") !== fileId || ",
+    to: "",
+  },
+  {
+    name: "backup upload trusts the headers instead of hashing the download",
+    file: "b2-backup.ts",
+    from: " ||\n        h256.digest(\"hex\") !== sha256 || h1.digest(\"hex\") !== sha1",
+    to: "",
+  },
+  {
+    name: "backup upload replays an ambiguous write",
+    file: "b2-backup.ts",
+    from: "      fail(\"transport_failed_or_timed_out\");",
+    to: "      if (upload && attempt === 0) continue;\n      fail(\"transport_failed_or_timed_out\");",
+  },
+  {
+    name: "backup upload forwards credentials on redirect",
+    file: "b2-backup.ts",
+    from: "redirect: \"error\"",
+    to: "redirect: \"follow\"",
+  },
+  {
+    name: "backup upload sends success before verifying the manifest",
+    file: "backup-archive.ts",
+    from: "  const { fileId, sha256 } = await client.upload(manifest",
+    to: "  await pingHeartbeat(heartbeat, \"offsite-backup\");\n  const { fileId, sha256 } = await client.upload(manifest",
+  },
+  {
+    name: "backup upload skips the final manifest in its size cap",
+    file: "backup-archive.ts",
+    from: " || total + manifest.length > maxBytes",
+    to: "",
+  },
+  {
+    name: "backup upload allows a duplicate object",
+    file: "backup-archive.ts",
+    from: " || seen.has(path)",
+    to: "",
+  },
+  {
+    name: "backup upload splits at the wrong byte",
+    file: "backup-archive.ts",
+    from: "const PART_BYTES = 8 * MIB;",
+    to: "const PART_BYTES = 7 * MIB;",
+  },
+  {
+    name: "backup upload accepts a different app folder",
+    file: "backup-archive.ts",
+    from: "if (prefix !== `${app}/production/`)",
+    to: "if (false)",
+  },
+  {
+    name: "backup upload fails to check the receipt's SHA-256 metadata",
+    file: "b2-backup.ts",
+    from: "info.sha256 !== sha256 || ",
+    to: "",
+  },
+  {
+    name: "backup upload ignores missing or changed stored metadata",
+    file: "b2-backup.ts",
+    from: 'response.headers.get("x-bz-info-sha256") !== sha256 ||',
+    to: "",
+  },
+  {
+    name: "daily backup starts immediately during boot",
+    file: "backup-schedule.ts",
+    from: "arm(owner, 5 * MINUTE);",
+    to: "arm(owner, 0);",
+  },
+  {
+    name: "daily backup skips the pre-boundary catch-up",
+    file: "backup-schedule.ts",
+    from: "const day = new Date(now - offset)",
+    to: "const day = new Date(now)",
+  },
+  {
+    name: "daily backup ignores durable completion",
+    file: "backup-schedule.ts",
+    from: "if (readReceipt(receiptPath) === day)",
+    to: "if (false)",
+  },
+  {
+    name: "daily backup records an unsuccessful callback",
+    file: "backup-schedule.ts",
+    from: "if (verified !== true)",
+    to: "if (false)",
+  },
+  {
+    name: "daily backup lets two ticks overlap",
+    file: "backup-schedule.ts",
+    from: "if (pending) return pending;",
+    to: "",
+  },
+  {
+    name: "daily backup skips cancellation on stop",
+    file: "backup-schedule.ts",
+    from: "owner?.abort();",
+    to: "",
+  },
+  {
+    name: "daily backup drain returns while the owner is still running",
+    file: "backup-schedule.ts",
+    from: "async drain() { await pending; }",
+    to: "async drain() {}",
+  },
+  {
+    name: "daily backup discards success on receipt write failure",
+    file: "backup-schedule.ts",
+    from: "lastDay = day;\n    try {\n      recordReceipt(receiptPath, day);",
+    to: "try {\n      recordReceipt(receiptPath, day);\n      lastDay = day;",
+  },
+  {
+    name: "backup upload rejects legacy zero-byte documents in the low-level client",
+    file: "b2-backup.ts",
+    from: "!Buffer.isBuffer(input) || input.length > MAX_OBJECT",
+    to: "!Buffer.isBuffer(input) || !input.length || input.length > MAX_OBJECT",
+  },
+  {
+    name: "backup upload logs a different manifest digest from the verified bytes",
+    file: "backup-archive.ts",
+    from: "manifest_sha256: sha256",
+    to: 'manifest_sha256: "0".repeat(64)',
+  },
 ];
 
 // Keep evidence outside the package, and never overwrite an earlier campaign.
@@ -1459,7 +1634,7 @@ function suite(name) {
     "test/jobs.test.js", "test/streams.test.js", "test/caller-attribution.test.js",
     "test/terminal-error.test.js", "test/calendar.test.js",
     "test/audit-event.test.js", "test/audit-event-types.test.js",
-    "test/notices.test.js",
+    "test/notices.test.js", "test/backup-archive.test.js", "test/backup-schedule.test.js",
   ]);
   let events;
   try {

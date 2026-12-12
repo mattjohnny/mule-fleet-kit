@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.0 — release candidate
+
+- Added `createB2BackupClient` for scoped B2 Native v4 uploads and verification
+  by exact version. Each transfer checks the receipt, metadata and downloaded
+  bytes, including the SHA-256 used during recovery.
+- Added `backupFileParts` for bounded streams and `uploadBackupArchive` for a
+  manifest written last. The off-site heartbeat runs only after the manifest
+  and all its objects pass verification. Failures use `BackupUploadError`.
+- Added `createDailyBackupSchedule` for persistent, single-process daily jobs
+  with catch-up, retries, shutdown and drain. Apps retain their own snapshot
+  policy, sanitation, storage lifetime and restore checks.
+- Added loopback transfer tests and timing tests with 27 mutation cases.
+  These tests do not establish that a cloud backup or recovery succeeded.
+
 ## 0.8.0 — 2026-12-12
 
 A minor release with one additive export and no change to any existing one:

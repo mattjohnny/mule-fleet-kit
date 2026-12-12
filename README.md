@@ -3,16 +3,19 @@
 Shared infrastructure for The Mule's app fleet. Use the kit's Render caller
 attribution, structured logging, error telemetry, terminal error handler,
 tracked jobs and heartbeats, business calendar, and audit-event shape across
-apps, and post Slack notices through Mule Notify. Each app owns
+apps. Post Slack notices through Mule Notify and verify off-site backup
+uploads. Each app owns
 its routes, thresholds, roles, and responses.
 
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.8.0
+npm install github:mattjohnny/mule-fleet-kit#v0.9.0
 ```
 
-**v0.8.0** adds one export and changes none:
+**v0.9.0** adds [verified off-site backups](#verified-off-site-backups) and
+a daily scheduler. Existing exports keep their behavior.
+**v0.8.0** added one export:
 [`createNoticeClient`](#slack-notices-through-mule-notify), the calling side
 of the Mule Notify notice contract, so an app can post a Slack notice without
 holding a Slack token. Its `send` never throws and never retries.
@@ -244,6 +247,97 @@ Create the heartbeat in Better Stack, set its period to the job's schedule plus
 slack, and put its URL in the app's environment. **Leave it paused until the ping
 is deployed** — an unpaused heartbeat with nothing pinging it raises an incident
 as soon as its period elapses.
+
+## Verified off-site backups
+
+`uploadBackupArchive` sends a **fresh, already sanitized** snapshot to
+Backblaze B2. The app selects the content and proves that its inventory is
+complete. Stream only immutable files with fixed logical names. Do not pass
+an upload name supplied by a user. The kit never opens the database or
+chooses which files belong to a snapshot.
+
+```ts
+import { createReadStream } from "node:fs";
+import { backupFileParts, uploadBackupArchive } from "@mule/fleet-kit";
+
+async function* parts(snapshot: string, signal: AbortSignal) {
+  yield* backupFileParts("database.db", createReadStream(snapshot, { signal }));
+  // If this app also stores documents, include each checked file here.
+}
+
+const result = await uploadBackupArchive({
+  app: "example",
+  envPrefix: "EXAMPLE",
+  files: parts(snapshot, signal),
+  signal,
+});
+```
+
+Use the app's own settings prefix in place of `EXAMPLE`. Provision keys
+externally. Keep the credentials and the heartbeat URL out of source and logs.
+
+| Setting | Required value |
+|---|---|
+| `EXAMPLE_B2_ENABLED` | `true` to run. Unset, empty or `false` returns `{ status: "disabled" }` without consuming the iterator. |
+| `EXAMPLE_B2_ACCOUNT_ID`, `EXAMPLE_B2_BUCKET_ID` | Expected account and private fleet bucket. |
+| `EXAMPLE_B2_KEY_ID`, `EXAMPLE_B2_APPLICATION_KEY` | One key restricted to this bucket and prefix with exactly `listBuckets`, `readFiles` and `writeFiles`. |
+| `EXAMPLE_B2_PREFIX` | Exactly `example/production/` for `app: "example"`. |
+| `EXAMPLE_B2_MAX_BYTES` | Optional positive decimal integer. The entire run including its manifest defaults to 1 GiB, maximum 4 GiB. |
+| `EXAMPLE_OFFSITE_HEARTBEAT_URL` | Dedicated HTTPS heartbeat. Required when enabled. |
+
+`backupFileParts` yields numbered objects (`database.db.part-000001`,
+`database.db.part-000002`, …) of 8 MiB except the final part. Empty streams
+fail. Direct `{ path, bytes }` objects can hold up to 16 MiB. Use at most
+10,000 distinct paths per run, each at most 240 ASCII characters including
+the suffix. Each slash-separated segment starts with a letter, digit or
+underscore and may then contain hyphens and periods too. Keep filenames
+opaque and independent of user data. Stop the iterator by throwing if a
+source changes or is missing. Ending it normally means the inventory is
+complete.
+
+Every run gets a UTC timestamp and a random suffix. The kit uploads each
+object under `<prefix><runId>/`. It checks the SSE-B2 receipt and downloads
+that exact version by ID, matching the name, ID, length, SHA-1, SHA-256 and
+the stored SHA-256 metadata. An ambiguous write is never replayed. An explicit
+408, 429 or 503 on upload can be retried twice with a fresh upload URL. A
+readable bucket policy must show at least 30 days of compliance retention.
+An explicit refusal to expose Object Lock is allowed for the restricted key.
+Verify the policy separately during setup and check the first live version.
+
+The kit writes `offsite-manifest.json` last. Its schema is
+`{ schema: 1, app, runId, objects: [{ path, fileId, sha256, bytes, sha1 }] }`.
+It is limited to 8 MiB and contains every data object in input order. Only
+after the manifest passes the same read-back checks does `pingHeartbeat` run.
+The `verified` result carries `runId`, data object count (`files`), data byte
+count (`bytes`), and `manifest` with the file ID and SHA-256 to pin for a drill.
+A failed ping logs a warning and leaves monitoring to detect the missing ping.
+An enabled job throws `BackupUploadError` with a fixed code on validation,
+transfer or verification failure. Ignore incomplete remote runs. Recheck the
+manifest and every stored object during recovery, then apply the app's own
+restore procedure and business-data checks.
+
+For an existing archive format, `await createB2BackupClient(config, signal)`
+returns a client with `upload(bytes, fullKey, contentType)`. Upload objects
+sequentially, each up to 64 MiB. The same scope, encryption and read-back
+checks apply. The caller owns the completion marker, run budget, receipt
+and success heartbeat. Keep the app's format and recovery checks together.
+
+### Daily backup schedule
+
+`createDailyBackupSchedule({ hourUTC, minuteUTC, receiptPath, run })` is
+for one process with a persistent disk. Set `receiptPath` to a dedicated
+file outside the backup set. The app controls the time and what counts as
+success. `run(signal, nowEpochMs)` must return `true` only after all required
+checks. A rejection or `false` triggers a retry in 15 minutes or at the
+next due time, whichever comes first. Keep local and off-site success
+independent.
+
+Call `start()` once after initialization. The first check runs five minutes
+later and catches up the latest due UTC slot. Overlapping ticks share a
+promise. On shutdown call `stop()` to cancel the active job, then await
+`drain()` before releasing resources. A crash before the receipt is durable
+can produce an extra archive. This scheduler does not coordinate multiple
+instances.
 
 ## Business calendar
 
@@ -617,7 +711,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 220 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 247 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

@@ -58,3 +58,6 @@ export { addWeek53, businessDayBounds, businessDayOf, periodOf, prefillFiscalYea
 export { installRenderCallerAttribution, } from "./caller-attribution.js";
 export { AUDIT_EVENT_SHAPE, AUDIT_NONE, auditCorrelationId, auditHash, auditValue, canonicalAuditJson, createAuditEvent, readAuditEvent, } from "./audit-event.js";
 export { createNoticeClient, } from "./notices.js";
+export { BackupUploadError, createB2BackupClient, } from "./b2-backup.js";
+export { backupFileParts, uploadBackupArchive, } from "./backup-archive.js";
+export { createDailyBackupSchedule, } from "./backup-schedule.js";

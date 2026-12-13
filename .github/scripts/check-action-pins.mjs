@@ -8,14 +8,16 @@ import { fileURLToPath } from "node:url";
 
 const PREFIX = "check-action-pins:";
 const USES = /^\s*(?:-\s+)?uses:\s*(['"]?)([^'"\s#]+)\1\s*(#.*)?$/;
-const PINNED = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/;
-const NAMED = /^#\s+v\d+(?:\.\d+\.\d+)?\b/;
+const ACTION_PIN = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/;
+const VERSION_TAG = /^#\s+v\d+(?:\.\d+\.\d+)?\b/;
 const DOCKER_ACTION = /^docker:\/\/\S+@sha256:[0-9a-f]{64}$/;
 const IMAGE_PREFIX = "(?:[A-Za-z0-9][\\w.-]*(?::\\d+)?\\/)?";
 const IMAGE_PATH = "[A-Za-z0-9][\\w.-]*(?:\\/[A-Za-z0-9][\\w.-]*)*(?::[\\w][\\w.-]*)?";
 const IMAGE_DIGEST = new RegExp(`^${IMAGE_PREFIX}${IMAGE_PATH}@sha256:[0-9a-f]{64}$`);
 const BLOCK_SCALAR = /^[|>](?:[+-][1-9]?|[1-9][+-]?)?\s*(?:#.*)?$/;
-const KEY_LINE = /^(?:(['"])([^'"]+)\1|([^\s:#]+))\s*:(?:\s+(.*)|(['"{[].*)|\s*)$/;
+const QUOTED_KEY = "\"((?:[^\"\\\\]|\\\\.)+)\"|'((?:[^']|'')+)'";
+const PLAIN_KEY = "([^\\s\"'#:{\\[\\],!&*|>@`](?:[^\\s\"':]|:(?!\\s|$|['\"{\\[]))*)";
+const KEY_LINE = new RegExp(`^(?:${QUOTED_KEY}|${PLAIN_KEY})\\s*:(?:\\s+(.*)|(['"{[].*)|\\s*)$`);
 
 function collectWorkflowFiles(rootDir) {
   const files = [];
@@ -36,7 +38,7 @@ function collectWorkflowFiles(rootDir) {
 function isValidActionRef(ref, comment) {
   if (ref.startsWith("./")) return true;
   if (ref.startsWith("docker://")) return DOCKER_ACTION.test(ref);
-  return PINNED.test(ref) && NAMED.test(comment);
+  return ACTION_PIN.test(ref) && VERSION_TAG.test(comment);
 }
 
 function parseImageValue(raw) {
@@ -67,29 +69,27 @@ function isAlpinePostgres(ref) {
 }
 
 function isServiceImageContext(stack, key) {
-  if (key !== "image") return false;
-  if (stack.length === 4) return stack[0].key === "jobs" && stack[2].key === "services";
-  return stack.length === 2 && stack[0].key === "services";
+  if (key !== "image" || stack.length !== 4) return false;
+  return stack[0].key === "jobs" && stack[2].key === "services";
 }
 
-function isServiceMapHeader(stack, key) {
-  if (key === "services") {
-    return (stack.length === 2 && stack[0].key === "jobs") || stack.length === 0;
-  }
-  if (stack.length === 3) return stack[0].key === "jobs" && stack[2].key === "services";
-  return stack.length === 1 && stack[0].key === "services";
+function isJobOrServiceHeader(stack, key) {
+  if (stack.length === 0) return key === "jobs";
+  if (stack.length === 1) return stack[0].key === "jobs";
+  if (stack.length === 2) return stack[0].key === "jobs" && key === "services";
+  return stack.length === 3 && stack[0].key === "jobs" && stack[2].key === "services";
 }
 
 function hasInlineBody(rest) {
-  const cleaned = rest.replace(/\s+#.*$/, "").trim();
-  if (!cleaned || cleaned.startsWith("#")) return false;
-  return cleaned !== "{}";
+  const cleaned = rest.replace(/(?:^|\s)#.*$/, "").trim();
+  if (!cleaned || /^\{\s*\}$/.test(cleaned)) return false;
+  return cleaned !== "null" && cleaned !== "~";
 }
 
 function popSequenceScope(stack, indent) {
   while (stack.length > 0) {
     const top = stack.at(-1);
-    if (top.indent > indent || (top.indent === indent && top.key === "-")) stack.pop();
+    if (top.indent > indent || (top.indent === indent && top.key === null)) stack.pop();
     else break;
   }
 }
@@ -129,12 +129,21 @@ export function checkActionPins(rootDir = ".") {
         continue;
       }
 
+      const loc = `${file}:${index + 1}: ${raw.trim()}`;
+      if (/^(?:-\s+)?uses:/.test(trimmed)) {
+        usesSeen += 1;
+        const match = USES.exec(raw);
+        const ref = match?.[2] ?? "";
+        const comment = (match?.[3] ?? "").trim();
+        if (!isValidActionRef(ref, comment)) unpinnedUses.push(loc);
+      }
+
       let keyPart = trimmed;
       let keyIndent = indent;
       const isSeqItem = trimmed === "-" || /^-\s+/.test(trimmed);
       if (isSeqItem) {
         popSequenceScope(stack, indent);
-        stack.push({ indent, key: "-" });
+        stack.push({ indent, key: null });
         const afterDash = trimmed.slice(1);
         keyPart = afterDash.trimStart();
         keyIndent = indent + 1 + (afterDash.length - keyPart.length);
@@ -146,23 +155,21 @@ export function checkActionPins(rootDir = ".") {
         continue;
       }
 
-      const key = keyMatch[2] ?? keyMatch[3];
-      const rest = keyMatch[4] ?? keyMatch[5] ?? "";
+      const key = keyMatch[1] ?? keyMatch[2] ?? keyMatch[3];
+      const noSpaceRest = keyMatch[5];
+      const rest = keyMatch[4] ?? noSpaceRest ?? "";
       while (stack.length > 0 && stack.at(-1).indent >= keyIndent) stack.pop();
 
-      const loc = `${file}:${index + 1}: ${trimmed}`;
-      if (key === "uses") {
-        usesSeen += 1;
-        const match = USES.exec(raw);
-        const ref = match?.[2] ?? "";
-        const comment = (match?.[3] ?? "").trim();
-        if (!isValidActionRef(ref, comment)) unpinnedUses.push(loc);
-      } else if (isServiceImageContext(stack, key)) {
+      if (isServiceImageContext(stack, key)) {
         imagesSeen += 1;
-        const ref = parseImageValue(rest);
-        if (!ref || !IMAGE_DIGEST.test(ref)) unpinnedImages.push(loc);
-        if (ref && isAlpinePostgres(ref)) alpinePostgres.push(loc);
-      } else if (isServiceMapHeader(stack, key) && hasInlineBody(rest)) {
+        if (noSpaceRest !== undefined) {
+          unpinnedImages.push(loc);
+        } else {
+          const ref = parseImageValue(rest);
+          if (!ref || !IMAGE_DIGEST.test(ref)) unpinnedImages.push(loc);
+          if (ref && isAlpinePostgres(ref)) alpinePostgres.push(loc);
+        }
+      } else if (isJobOrServiceHeader(stack, key) && hasInlineBody(rest)) {
         imagesSeen += 1;
         unpinnedImages.push(loc);
       }

@@ -33,9 +33,10 @@ const VALID_SHA = "11d5960a326750d5838078e36cf38b85af677262";
 const VALID_DIGEST = "223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf";
 
 describe("check-action-pins", () => {
-  it("accepts valid pinned uses and Debian postgres:17@sha256 service images across multiple jobs", () => {
+  it("accepts valid pinned uses and Debian postgres:17@sha256 service images", () => {
     const dir = makeRepo({
       ".github/workflows/ci.yml": [
+        "---",
         "name: CI",
         "on: [push]",
         "jobs:",
@@ -58,13 +59,22 @@ describe("check-action-pins", () => {
         `        image: "postgres:17@sha256:${VALID_DIGEST}"`,
         "      cache:",
         `        image: 'redis:7-alpine@sha256:${VALID_DIGEST}' # non-Postgres image`,
+        "      proxy:",
+        `        image: postgrest:v12-alpine@sha256:${VALID_DIGEST}`,
+        "      pg#1:",
+        `        image: "postgres:17@sha256:${VALID_DIGEST}"`,
         "    steps:",
         `      - uses: actions/setup-node@${VALID_SHA} # v4`,
         "      - uses: ./local/action",
         `      - uses: docker://alpine@sha256:${VALID_DIGEST}`,
         "  empty:",
         "    runs-on: ubuntu-latest",
-        "    services: {} # empty flow map",
+        "    services: { } # empty flow map with spaces",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "  nilsvc:",
+        "    runs-on: ubuntu-latest",
+        "    services: null",
         "    steps:",
         `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
       ].join("\n"),
@@ -79,13 +89,13 @@ describe("check-action-pins", () => {
 
     const result = checkActionPins(dir);
     assert.equal(result.ok, true);
-    assert.equal(result.usesSeen, 6);
-    assert.equal(result.imagesSeen, 3);
+    assert.equal(result.usesSeen, 7);
+    assert.equal(result.imagesSeen, 5);
     assert.deepEqual(result.messages, []);
-    assert.match(result.summary, /6 action references and 3 service images are pinned/);
+    assert.match(result.summary, /7 action references and 5 service images are pinned/);
   });
 
-  it("ignores image and uses lines inside run block scalars, env, with, and container blocks", () => {
+  it("ignores image and uses lines inside block scalars, env, with, and container", () => {
     const dir = makeRepo({
       ".github/workflows/backup-runner.yml": [
         "name: Backup runner",
@@ -118,6 +128,17 @@ describe("check-action-pins", () => {
         "            postgres:",
         "              image: postgres:17",
         "          uses: actions/checkout@v4",
+        "      - name: Folded scalar",
+        "        run: >-",
+        "          services:",
+        "            postgres:",
+        "              image: postgres:17",
+        "          uses: actions/checkout@v4",
+        "      - |",
+        "        services:",
+        "          postgres:",
+        "            image: postgres:17",
+        "        uses: actions/checkout@v4",
       ].join("\n"),
     });
 
@@ -131,9 +152,9 @@ describe("check-action-pins", () => {
     const dir = makeRepo({
       ".github/workflows/ci.yml": [
         "jobs:",
-        "  verify:",
+        "  job#1:",
         "    services:",
-        "      postgres:",
+        "      ns:pg:",
         "        image: postgres:17",
         "        options: >-",
         "          --health-cmd=pg_isready",
@@ -154,7 +175,7 @@ describe("check-action-pins", () => {
     assert.match(joined, /\.github\/workflows\/ci\.yml:9: image: redis:7/);
   });
 
-  it("rejects digest-pinned -alpine PostgreSQL service images case-insensitively with file:line", () => {
+  it("rejects digest-pinned -alpine PostgreSQL images case-insensitively with file:line", () => {
     const dir = makeRepo({
       ".github/workflows/ci.yml": [
         "jobs:",
@@ -186,7 +207,7 @@ describe("check-action-pins", () => {
     assert.match(joined, /\.github\/workflows\/ci\.yml:15:/);
   });
 
-  it("fails on empty or malformed service image lines and inline flow services", () => {
+  it("fails on empty, malformed, and inline flow service image entries", () => {
     const dir = makeRepo({
       ".github/workflows/ci.yml": [
         "jobs:",
@@ -205,24 +226,62 @@ describe("check-action-pins", () => {
         "      f:",
         `        image: docker://postgres:17@sha256:${VALID_DIGEST}`,
         "      g:",
-        '        image:"postgres:17"',
+        `        image:"postgres:17@sha256:${VALID_DIGEST}"`,
+        "      svcflow: { image: postgres:17 }",
         "  flow:",
         "    services: { postgres: { image: postgres:17 } }",
         "    steps:",
         `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "  jobflow: { services: { postgres: { image: postgres:17 } } }",
+      ].join("\n"),
+      ".github/workflows/jobs-flow.yml": [
+        "jobs: { verify: {",
+        "  services: {",
+        "    postgres: {",
+        "      image: postgres:17",
+        "    }",
+        "  }",
+        "} }",
+        "unused:",
+        "  steps:",
+        `    - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
       ].join("\n"),
     });
 
     const result = checkActionPins(dir);
     assert.equal(result.ok, false);
-    assert.equal(result.unpinnedImages.length, 8);
+    assert.equal(result.unpinnedImages.length, 12);
     const joined = result.messages.join("\n");
     assert.match(joined, /\.github\/workflows\/ci\.yml:5:/);
     assert.match(joined, /\.github\/workflows\/ci\.yml:17:/);
-    assert.match(joined, /\.github\/workflows\/ci\.yml:19:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:18:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:20:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:23:/);
+    assert.match(joined, /\.github\/workflows\/jobs-flow\.yml:1:/);
   });
 
-  it("preserves existing uses checks and fails when uses lines are unpinned, malformed, or absent", () => {
+  it("resets document stack at --- so post-document indented jobs are still checked", () => {
+    const dir = makeRepo({
+      ".github/workflows/multi-doc.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "---",
+        "  jobs:",
+        "    second:",
+        "      services:",
+        "        postgres:",
+        "          image: postgres:17",
+      ].join("\n"),
+    });
+    const result = checkActionPins(dir);
+    assert.equal(result.ok, false);
+    assert.equal(result.unpinnedImages.length, 1);
+    assert.match(result.messages.join("\n"), /\.github\/workflows\/multi-doc\.yml:10:/);
+  });
+
+  it("preserves uses checks when unpinned, malformed, missing space, or absent", () => {
     const badUsesDir = makeRepo({
       ".github/workflows/ci.yml": [
         "jobs:",
@@ -233,6 +292,8 @@ describe("check-action-pins", () => {
         "      - uses: docker://alpine:3.20",
         '      - uses: "actions/cache@v4',
         "      - uses: actions/upload-artifact@v4",
+        "      - uses:actions/checkout@v4",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
       ].join("\n"),
       ".github/actions/bad/action.yml": [
         "runs:",
@@ -243,7 +304,8 @@ describe("check-action-pins", () => {
     });
     const badUses = checkActionPins(badUsesDir);
     assert.equal(badUses.ok, false);
-    assert.equal(badUses.unpinnedUses.length, 6);
+    assert.equal(badUses.usesSeen, 8);
+    assert.equal(badUses.unpinnedUses.length, 7);
     const joined = badUses.messages.join("\n");
     assert.match(joined, /action reference\(s\) not pinned to a full commit SHA/);
     assert.match(joined, /\.github\/workflows\/ci\.yml:4:/);
@@ -251,6 +313,7 @@ describe("check-action-pins", () => {
     assert.match(joined, /\.github\/workflows\/ci\.yml:6:/);
     assert.match(joined, /\.github\/workflows\/ci\.yml:7:/);
     assert.match(joined, /\.github\/workflows\/ci\.yml:8:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:9:/);
     assert.match(joined, /\.github\/actions\/bad\/action\.yml:4:/);
 
     const noUsesDir = makeRepo({
@@ -271,7 +334,7 @@ describe("check-action-pins", () => {
     assert.match(noUses.messages.join("\n"), /found no `uses:` lines under \.github\//);
   });
 
-  it("runs cleanly as a CLI against a fixture repo and against the mule-fleet-kit repo root", () => {
+  it("runs cleanly as a CLI against a fixture repo and mule-fleet-kit repo root", () => {
     const passDir = makeRepo({
       ".github/workflows/ci.yml": [
         "jobs:",

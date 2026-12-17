@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -30,13 +31,14 @@ test("the public calendar exports only the five calendar functions, shared with 
   }
 });
 
-test("npm ships the calendar module and its declarations", () => {
+test("npm ships the calendar and keeps every module and declaration used by the root", () => {
   const [pack] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
     cwd: root, encoding: "utf8", shell: process.platform === "win32",
   }));
   const paths = pack.files.map(({ path }) => path);
-  assert.ok(paths.includes("dist/calendar.js"), "npm pack omitted calendar.js");
-  assert.ok(paths.includes("dist/calendar.d.ts"), "npm pack omitted calendar.d.ts");
+  for (const file of readdirSync(new URL("dist/", root))) {
+    assert.ok(paths.includes(`dist/${file}`), `npm pack omitted ${file}`);
+  }
 });
 
 test("TypeScript resolves the calendar declarations for browser and server imports", () => {
@@ -46,8 +48,17 @@ test("TypeScript resolves the calendar declarations for browser and server impor
 });
 
 test("the standalone calendar changes day at 04:00 Toronto on a non-Toronto host", () => {
-  // Resolve without Node's 'node' condition or TypeScript's 'types' condition.
+  // Keep a single runtime entry. TypeScript can silently fall back to another
+  // condition when a browser-specific target is missing.
+  const manifest = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
+  assert.deepEqual(manifest.exports["./calendar"], {
+    types: "./dist/calendar.d.ts",
+    import: "./dist/calendar.js",
+  });
   const entry = resolveCalendar({ ...browser, noDtsResolution: true });
+  // Bundlers also follow dynamic imports in branches the VM never takes.
+  const { importedFiles } = ts.preProcessFile(readFileSync(entry, "utf8"), true, true);
+  assert.deepEqual(importedFiles.map(file => file.fileName), [], "calendar must be standalone");
   const output = execFileSync(process.execPath, [
     "--experimental-vm-modules", "test/fixtures/standalone-calendar.mjs", entry,
   ], { cwd: root, env: { ...process.env, TZ: "Asia/Tokyo" }, encoding: "utf8" });

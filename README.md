@@ -1,18 +1,23 @@
 # @mule/fleet-kit
 
 Shared infrastructure for The Mule's app fleet. Use the kit's Render caller
-attribution, structured logging, error telemetry, terminal error handler,
-tracked jobs and heartbeats, business calendar, and audit-event shape across
-apps. Post Slack notices through Mule Notify and verify off-site backup
-uploads. Each app owns
+attribution, HTTP security helpers, structured logging, error telemetry,
+terminal error handler, tracked jobs and heartbeats, business calendar, and
+audit-event shape across apps. Post Slack notices through Mule Notify and
+verify off-site backup uploads. Each app owns
 its routes, thresholds, roles, and responses.
 
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.10.0
+npm install github:mattjohnny/mule-fleet-kit#v0.11.0
 ```
 
+**v0.11.0** adds the pure [HTTP security](#http-security) brick (`__Host-`
+session cookie helpers, strict `Origin`/same-origin verification, `#61`-safe
+`createRateLimiter`, and security headers / CSP builder matching Smallwares
+byte-for-byte by default). Zero new runtime dependencies; session storage
+remains app-owned.
 **v0.10.0** exposes the [business calendar](#business-calendar) to browser
 bundlers through `@mule/fleet-kit/calendar`. The package root is unchanged.
 **v0.9.0** added [verified off-site backups](#verified-off-site-backups) and
@@ -119,6 +124,120 @@ Before a new Render-hosted app reaches production:
    auto-deploying merge.
 
 This is an attribution contract, not a fleet-wide rate-limit policy.
+
+## HTTP security
+
+Pure, stateless HTTP security helpers with zero database or session-store
+dependencies (`src/http-security.ts`, re-exported from `@mule/fleet-kit`).
+Each app keeps its own session store, routes, thresholds, and auth roles.
+
+### Environment & session cookies
+
+```ts
+import {
+  DEFAULT_SESSION_TTL_MS,
+  isProductionEnvironment,
+  isSecureRequest,
+  readCookie,
+  readSessionCookie,
+  serializeExpiredSessionCookie,
+  serializeExpiredSessionCookies,
+  serializeSessionCookie,
+  sessionCookieName,
+  sessionCookieOptions,
+} from "@mule/fleet-kit";
+
+const secure = isSecureRequest(req);
+res.setHeader(
+  "Set-Cookie",
+  serializeSessionCookie({ baseName: "mule_app_session", token, secure }),
+);
+```
+
+- **`__Host-` and `Secure` stay locked together:** `sessionCookieName(baseName, secure)`
+  validates an RFC 6265 cookie-name token, refuses a `baseName` already prefixed
+  with `__Host-` or `__Secure-`, and applies `__Host-` whenever `secure` is true.
+  `sessionCookieOptions` always sets `httpOnly: true`, `path: "/"`, never sets
+  `domain`, and defaults `sameSite` to `"Strict"` (opt-in `"Lax"` only; `"None"`
+  throws `RangeError`).
+- **Dual-clear logout:** `serializeExpiredSessionCookies({ baseName, secure, sameSite })`
+  clears the legacy cookie name and, when `secure` is true, the `__Host-` name too.
+- **Fail-closed duplicate cookie reading:** `readCookie` refuses differing
+  duplicates by default (`rejectDuplicates: "differing"`) or any duplicate
+  (`rejectDuplicates: "any"`), and returns `null` if any matched entry is empty
+  or fails `decodeURIComponent`. With `allowLegacyFallback: true`,
+  `readSessionCookie` inspects `__Host-${baseName}` first and fails closed as
+  `null` if *any* `__Host-` entry is present and invalid or duplicated — it
+  never falls back to the legacy cookie.
+
+### Origin & same-origin verification
+
+```ts
+import {
+  createSameOriginMiddleware,
+  requestCameFrom,
+  requestIsSameOrigin,
+  requestOriginIs,
+} from "@mule/fleet-kit";
+
+app.use(createSameOriginMiddleware({ appUrls: [process.env.APP_URL!] }));
+```
+
+- **`Origin` is matched by exact string equality** (rejecting path, trailing
+  slash, or userinfo decorations). `normalizeOrigin` rejects leading/trailing
+  whitespace, control characters, `"null"`, non-`http:`/`https:` schemes, and
+  credentials in authority.
+- **No fallback on a wrong `Origin`:** `requestCameFrom` and `requestIsSameOrigin`
+  never fall back to `Referer` or `Sec-Fetch-Site` when an `Origin` header is
+  present (even empty or `"null"`).
+- **`Sec-Fetch-Site: cross-site` always refuses immediately.** When `appUrls` is
+  supplied (including empty `""` or `[]`), `allowRequestHost` defaults to `false`
+  so unconfigured app URLs fail closed instead of trusting `Host`.
+
+### `#61`-safe rate limiter
+
+```ts
+import { createRateLimiter, installRenderCallerAttribution } from "@mule/fleet-kit";
+
+const callerKey = installRenderCallerAttribution(app, {
+  probeKey: process.env.RATE_LIMIT_PROBE_KEY,
+});
+app.use("/sso", createRateLimiter({ windowMs: 60_000, max: 20, keyGenerator: callerKey }));
+```
+
+- Checks per-caller `max` **and** `globalMax` (default `max * 100`, or `null`
+  to disable) **before** incrementing either counter, so one noisy caller cannot
+  burn the shared cap and lock other callers out (fleet job #61), and a
+  globally refused request does not spend the caller's own bucket.
+- Bounds in-memory keys with `maxKeys` (default `10_000`), sweeping expired
+  entries before failing closed with `scope: "capacity"`.
+- Always sends `Retry-After` (`>= 1`) and `429` JSON even if an `onReject`
+  observer throws.
+
+### Security headers & CSP
+
+```ts
+import {
+  applySecurityHeaders,
+  buildContentSecurityPolicy,
+  createCspNonce,
+  createSecurityHeadersMiddleware,
+} from "@mule/fleet-kit";
+
+app.use(createSecurityHeadersMiddleware());
+```
+
+- Default `applySecurityHeaders(res)` and `buildContentSecurityPolicy({ preset: "browser" })`
+  match `mule-smallwares` byte-for-byte, adding `Strict-Transport-Security`
+  (`max-age=31536000; includeSubDomains`) in production / Render environments.
+- `buildContentSecurityPolicy` supports `"browser"` and `"api"` presets,
+  `extend` (appends unique tokens), and `directives` overrides, while refusing
+  `'unsafe-inline'`, `'unsafe-eval'`, whitespace/control/separator injection in
+  tokens, unknown directives, and any attempt to remove or weaken
+  `frame-ancestors 'none'`.
+- `createSecurityHeadersMiddleware` validates static options once at startup and
+  also accepts a per-request callback `(req, res) => SecurityHeadersOptions` for
+  per-request nonces via `createCspNonce()`.
 
 ## Wiring an app
 
@@ -720,7 +839,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 253 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 283 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

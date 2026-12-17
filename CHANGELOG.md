@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.11.0 — 2026-12-17
+
+A minor release adding the pure `http-security` brick (`src/http-security.ts`,
+re-exported from the package root; fleet job #79, ticket #1363). Zero new
+runtime dependencies; database and session stores stay app-side. No existing
+export changes.
+
+- **Environment & session cookies:** `DEFAULT_SESSION_TTL_MS`,
+  `isProductionEnvironment`, `isSecureRequest`, `sessionCookieName`,
+  `sessionCookieOptions`, `serializeSessionCookie`,
+  `serializeExpiredSessionCookie`, `serializeExpiredSessionCookies`,
+  `readCookie`, and `readSessionCookie`.
+  - Enforces RFC 6265 cookie-name tokens, synchronized `__Host-` + `Secure` +
+    `Path=/` + no `Domain`, `SameSite` defaulting to `"Strict"` (opt-in `"Lax"`,
+    refusing `"None"`), control-character rejection, and fail-closed duplicate
+    cookie handling (`"differing"` default, `"any"` strict mode, and never
+    falling back to legacy when `__Host-` is present but invalid or duplicated).
+- **Origin & same-origin verification:** `SAFE_HTTP_METHODS`,
+  `isSafeHttpMethod`, `normalizeOrigin`, `requestOriginIs`, `requestCameFrom`,
+  `requestIsSameOrigin`, and `createSameOriginMiddleware`.
+  - Enforces strict exact `Origin` string matching, immediate refusal on
+    `Sec-Fetch-Site: cross-site`, malformed `Host` rejection, fail-closed empty
+    `appUrls`, optional `Referer` and `Sec-Fetch-Site` fallbacks, and never
+    falling back when an `Origin` header is present.
+- **`#61`-safe rate limiter:** `createRateLimiter` checks both per-caller `max`
+  and `globalMax` (or `null`) before incrementing either counter, bounds map
+  memory via `maxKeys` with fail-closed `capacity` refusals, supports injectable
+  `now` and isolated `onReject`, and answers `429` JSON + `Retry-After >= 1`.
+- **Security headers & CSP:** `createCspNonce`, `buildContentSecurityPolicy`
+  (`"browser"` default byte-identical to `mule-smallwares`, `"api"` preset,
+  `extend`/`directives`, refusing `'unsafe-inline'`, `'unsafe-eval'`,
+  token/header smuggling, unknown directives, and weakening
+  `frame-ancestors 'none'`), `applySecurityHeaders`, and fail-fast
+  `createSecurityHeadersMiddleware`.
+- **Verification & CI:** 30 real-Express/real-socket and declaration tests in
+  `test/http-security.test.js`, Smallwares byte-identical parity dry-run, 30
+  new mutation cases in `scripts/mutation.mjs` (283 in all), and `verify` CI
+  `timeout-minutes` raised from 75 to 110.
+
 ## 0.10.0 — release candidate
 
 - Added `@mule/fleet-kit/calendar` for browser bundlers. It exposes the existing

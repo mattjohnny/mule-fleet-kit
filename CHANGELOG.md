@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.9.0 — release candidate
+## 0.10.0 — release candidate
+
+- Added `@mule/fleet-kit/calendar` for browser bundlers. It exposes the existing
+  five calendar functions and their TypeScript declarations without pulling
+  in server modules. The package root and Toronto 4 a.m. boundary are unchanged.
+
+## 0.9.0 — 2026-12-12
 
 - Added `createB2BackupClient` for scoped B2 Native v4 uploads and verification
   by exact version. Each transfer checks the receipt, metadata and downloaded

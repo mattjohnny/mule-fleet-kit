@@ -1580,7 +1580,7 @@ const MUTATIONS = [
     name: "the package omits the calendar from its shipped files",
     file: "package.json",
     from: '"dist",',
-    to: '"dist/index.js",',
+    to: '"dist", "!dist/calendar.js",',
   },
 ];
 

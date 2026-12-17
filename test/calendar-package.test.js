@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const root = new URL("..", import.meta.url);
+const manifest = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
 const browser = { moduleResolution: ts.ModuleResolutionKind.Bundler, customConditions: ["browser"] };
 
 function resolveCalendar(options) {
@@ -31,9 +34,15 @@ test("the public calendar exports only the five calendar functions, shared with 
   }
 });
 
-test("npm ships the calendar and keeps every module and declaration used by the root", () => {
+test("npm ships the calendar and keeps every module and declaration used by the root", (t) => {
+  // npm 10 can run prepare even with --dry-run --ignore-scripts. Pack a
+  // script-free copy so it cannot clean dist while other tests import it.
+  const cwd = mkdtempSync(join(tmpdir(), "fleet-kit-pack-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ ...manifest, scripts: {} }));
+  cpSync(new URL("dist/", root), join(cwd, "dist"), { recursive: true });
   const [pack] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
-    cwd: root, encoding: "utf8", shell: process.platform === "win32",
+    cwd, encoding: "utf8", shell: process.platform === "win32",
   }));
   const paths = pack.files.map(({ path }) => path);
   for (const file of readdirSync(new URL("dist/", root))) {
@@ -50,7 +59,6 @@ test("TypeScript resolves the calendar declarations for browser and server impor
 test("the standalone calendar changes day at 04:00 Toronto on a non-Toronto host", () => {
   // Keep a single runtime entry. TypeScript can silently fall back to another
   // condition when a browser-specific target is missing.
-  const manifest = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
   assert.deepEqual(manifest.exports["./calendar"], {
     types: "./dist/calendar.d.ts",
     import: "./dist/calendar.js",

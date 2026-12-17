@@ -1576,6 +1576,12 @@ const MUTATIONS = [
     from: 'const ZONE = "America/Toronto";',
     to: 'import "node:fs";\nconst ZONE = "America/Toronto";',
   },
+  {
+    name: "the package omits the calendar from its shipped files",
+    file: "package.json",
+    from: '"dist",',
+    to: '"dist/index.js",',
+  },
 ];
 
 // Keep evidence outside the package, and never overwrite an earlier campaign.

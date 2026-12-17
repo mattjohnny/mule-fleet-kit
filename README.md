@@ -10,11 +10,13 @@ its routes, thresholds, roles, and responses.
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.9.0
+npm install github:mattjohnny/mule-fleet-kit#v0.10.0
 ```
 
-**v0.9.0** adds [verified off-site backups](#verified-off-site-backups) and
-a daily scheduler. Existing exports keep their behavior.
+**v0.10.0** exposes the [business calendar](#business-calendar) to browser
+bundlers through `@mule/fleet-kit/calendar`. The package root is unchanged.
+**v0.9.0** added [verified off-site backups](#verified-off-site-backups) and
+a daily scheduler.
 **v0.8.0** added one export:
 [`createNoticeClient`](#slack-notices-through-mule-notify), the calling side
 of the Mule Notify notice contract, so an app can post a Slack notice without
@@ -348,8 +350,13 @@ year (End of Period Reporting ADR 0001; the business-day and period parts of
 day-one standard 6, not yet Toronto weeks, quarters or location reportability). It does arithmetic
 only: the confirmed fiscal-year dates are data an app stores and passes in.
 
+In a browser project, use the calendar entry with an ES module bundler that
+supports package exports. It needs `Intl.DateTimeFormat` with `America/Toronto`
+time zone data and loads no server modules. Node callers can keep importing
+the same functions and types from `@mule/fleet-kit`.
+
 ```ts
-import { addWeek53, businessDayBounds, businessDayOf, periodOf, prefillFiscalYear } from "@mule/fleet-kit";
+import { addWeek53, businessDayBounds, businessDayOf, periodOf, prefillFiscalYear } from "@mule/fleet-kit/calendar";
 
 businessDayOf(new Date("2026-10-13T05:30:00Z")); // "2026-10-12": 1:30 a.m. is Monday's trading day
 
@@ -713,7 +720,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 249 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 252 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

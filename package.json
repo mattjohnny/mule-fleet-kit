@@ -1,6 +1,6 @@
 {
   "name": "@mule/fleet-kit",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Shared infrastructure for The Mule app fleet: caller attribution, structured logging, error telemetry, the terminal error handler, job heartbeats, the business calendar, the audit-event shape, the Mule Notify notice client, and verified off-site backup uploads.",
   "type": "module",
   "main": "dist/index.js",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./calendar": {
+      "types": "./dist/calendar.d.ts",
+      "import": "./dist/calendar.js"
     }
   },
   "files": [

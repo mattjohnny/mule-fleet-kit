@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { classifyMutation } from "./mutation-proof.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const file = (name) => path.join(root, "src", name);
+const file = (name) => path.join(root, name === "package.json" ? "" : "src", name);
 
 // Anchors below are written with LF. A Windows checkout stores CRLF, so every
 // multi-line anchor would silently miss — and a missed anchor reads as a
@@ -1557,6 +1557,25 @@ const MUTATIONS = [
     from: "manifest_sha256: sha256",
     to: 'manifest_sha256: "0".repeat(64)',
   },
+  // --- 0.10.0: public browser calendar ---
+  {
+    name: "the public calendar subpath is missing",
+    file: "package.json",
+    from: '"./calendar":',
+    to: '"./other":',
+  },
+  {
+    name: "the public calendar points TypeScript at the root declarations",
+    file: "package.json",
+    from: '"types": "./dist/calendar.d.ts"',
+    to: '"types": "./dist/index.d.ts"',
+  },
+  {
+    name: "the browser calendar imports a Node dependency",
+    file: "calendar.ts",
+    from: 'const ZONE = "America/Toronto";',
+    to: 'import "node:fs";\nconst ZONE = "America/Toronto";',
+  },
 ];
 
 // Keep evidence outside the package, and never overwrite an earlier campaign.
@@ -1632,7 +1651,7 @@ function suite(name) {
     "--test-reporter-destination=stdout", `--test-reporter-destination=${eventPath}`,
     "test/express.test.js", "test/fatal.test.js", "test/hygiene.test.js",
     "test/jobs.test.js", "test/streams.test.js", "test/caller-attribution.test.js",
-    "test/terminal-error.test.js", "test/calendar.test.js",
+    "test/terminal-error.test.js", "test/calendar.test.js", "test/calendar-package.test.js",
     "test/audit-event.test.js", "test/audit-event-types.test.js",
     "test/notices.test.js", "test/backup-archive.test.js", "test/backup-schedule.test.js",
   ]);
@@ -1671,7 +1690,7 @@ try {
       assert.notEqual(sha256(text), sha256(originals.get(target)), "mutation must change source");
       fs.writeFileSync(target, text);
       fs.writeFileSync(path.join(evidence, `${name}-${mutation.file}`), text);
-      const diff = run(`${name}-diff`, "git", ["-c", `safe.directory=${root.replaceAll("\\", "/")}`, "diff", "--", "src"]);
+      const diff = run(`${name}-diff`, "git", ["-c", `safe.directory=${root.replaceAll("\\", "/")}`, "diff", "--", path.relative(root, target)]);
       assert.equal(diff.status, 0, "applied diff must be recorded");
       assert.equal(diff.error, null);
       assert.equal(diff.signal, null);

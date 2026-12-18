@@ -28,7 +28,7 @@ function it(name, body) {
   });
 }
 
-import { addWeek53, businessDayBounds, businessDayOf, periodOf, prefillFiscalYear } from "../dist/index.js";
+import { addWeek53, businessDayBounds, businessDayOf, periodOf, prefillFiscalYear } from "@mule/fleet-kit";
 
 // --- an oracle that knows nothing about Intl ---------------------------------
 
@@ -115,10 +115,74 @@ describe("business day: 4 a.m. to 4 a.m. Toronto time", () => {
     assert.equal(businessDayOf(Date.parse("2026-01-14T06:30:00Z")), "2026-01-13");
   });
 
+  it("keeps fractional milliseconds on the correct side of 04:00 before and after the epoch", () => {
+    for (const [cutoff, previous, day] of [
+      [-54_000_000, "1969-12-30", "1969-12-31"],
+      [32_400_000, "1969-12-31", "1970-01-01"],
+      [Date.parse("2024-03-01T09:00Z"), "2024-02-29", "2024-03-01"],
+      [Date.parse("2026-03-08T08:00Z"), "2026-03-07", "2026-03-08"],
+      [Date.parse("2026-11-01T09:00Z"), "2026-10-31", "2026-11-01"],
+    ]) {
+      for (const delta of [0.5, 0.25]) {
+        assert.equal(businessDayOf(cutoff - delta), previous);
+        assert.equal(businessDayOf(cutoff + delta), day);
+      }
+      assert.equal(businessDayOf(cutoff), day);
+    }
+    for (const ms of [-0.5, 0, 0.5]) assert.equal(businessDayOf(ms), "1969-12-31");
+  });
+
+  it("uses the instant stored by the Date constructor, even if getTime is overridden", () => {
+    const clipped = new Date(-54_000_000.5);
+    assert.equal(clipped.getTime(), -54_000_000);
+    assert.equal(businessDayOf(clipped), "1969-12-31");
+    clipped.getTime = () => -54_000_001;
+    assert.equal(businessDayOf(clipped), "1969-12-31");
+  });
+
+  it("refuses BCE, year zero and short years without aliasing them to supported years", () => {
+    for (const year of ["-001999", "-000001", "0000", "0001", "0099", "0100", "0999"]) {
+      const date = at(`${year}-04-02T12:00Z`);
+      assert.throws(() => businessDayOf(date), RangeError, year);
+      assert.throws(() => businessDayOf(date.getTime()), RangeError, year);
+    }
+  });
+
+  it("starts the first business day at 04:00 Toronto local mean time (UTC−05:17:32)", () => {
+    const first = Date.parse("1000-01-01T09:17:32Z");
+    const tick = 1 / 256; // Gap in milliseconds between adjacent doubles here.
+    assert.equal(businessDayBounds("1000-01-01").start.getTime(), first);
+    assert.throws(() => businessDayOf(new Date(first - 1)), RangeError);
+    assert.throws(() => businessDayOf(first - tick), RangeError);
+    assert.equal(businessDayOf(first), "1000-01-01");
+    assert.equal(businessDayOf(first + tick), "1000-01-01");
+  });
+
+  it("keeps the last business day through UTC and Toronto New Year until 04:00 EST", () => {
+    const last = Date.parse("9999-12-31T09:00Z");
+    const end = Date.parse("+010000-01-01T09:00Z");
+    const tick = 1 / 32; // The spacing is wider at the top of the range.
+    assert.equal(businessDayBounds("9999-12-30").end.getTime(), last);
+    assert.equal(businessDayOf(last - tick), "9999-12-30");
+    assert.equal(businessDayOf(last), "9999-12-31");
+    assert.equal(businessDayOf(last + tick), "9999-12-31");
+    assert.equal(businessDayOf(at("+010000-01-01T00:00Z")), "9999-12-31");
+    assert.equal(businessDayOf(at("+010000-01-01T05:00Z")), "9999-12-31");
+    assert.equal(businessDayOf(end - tick), "9999-12-31");
+    assert.throws(() => businessDayOf(end), RangeError);
+    assert.throws(() => businessDayOf(end + tick), RangeError);
+    assert.throws(() => businessDayOf(new Date(end + 1)), RangeError);
+    assert.throws(() => businessDayOf(at("+100000-07-01T12:00Z")), RangeError);
+  });
+
   it("refuses an instant that is not a time", () => {
     assert.throws(() => businessDayOf(new Date("not a date")), RangeError);
-    assert.throws(() => businessDayOf(Number.NaN), RangeError);
-    assert.throws(() => businessDayOf("2026-01-14T06:30:00Z"), TypeError);
+    for (const ms of [NaN, Infinity, -Infinity, Number.MAX_VALUE, -Number.MAX_VALUE]) {
+      assert.throws(() => businessDayOf(ms), RangeError);
+    }
+    for (const bad of ["2026-01-14T06:30:00Z", null, undefined, false, 0n, { getTime: () => 0 }]) {
+      assert.throws(() => businessDayOf(bad), TypeError);
+    }
   });
 
   it("property: matches Toronto's written daylight-saving rule, 2007-2060", () => {
@@ -300,7 +364,7 @@ describe("business day bounds: the instants a business day covers", () => {
     }
   });
 
-  test("takes 1000-01-01 to 9999-12-30 and refuses the days either side", () => {
+  it("takes 1000-01-01 to 9999-12-30 and refuses the days either side", () => {
     assert.equal(businessDayOf(businessDayBounds("1000-01-01").start), "1000-01-01");
     assert.equal(businessDayOf(businessDayBounds("9999-12-30").end), "9999-12-31");
     assert.throws(() => businessDayBounds("0999-12-31"), RangeError);

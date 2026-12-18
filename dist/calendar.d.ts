@@ -2,7 +2,9 @@
 export type BusinessDay = string;
 /**
  * The business day an instant belongs to: 4 a.m. to 4 a.m. Toronto time, so a
- * sale or a punch after midnight belongs to the day before.
+ * sale or a punch after midnight belongs to the day before. Uses the stored
+ * Date value or numeric epoch milliseconds, including fractions. Throws
+ * RangeError for a business day outside 1000-01-01 through 9999-12-31.
  */
 export declare function businessDayOf(instant: Date | number): BusinessDay;
 /** The instants a business day covers: `start` inclusive, `end` exclusive. */
@@ -16,16 +18,16 @@ export interface BusinessDayBounds {
  * The instants a business day covers, `[start, end)`: 4 a.m. Toronto time on
  * the day's own date up to 4 a.m. Toronto time on the next date. The exact
  * inverse of {@link businessDayOf}: every instant in the window belongs to
- * `day`, and `end` belongs to the next business day. The window is 24 hours
- * except across a daylight-saving change, when it is 23 (March) or 25
- * (November) hours long.
+ * `day`, and `end` belongs to the next business day. Under today's Toronto
+ * rules the window is 24 hours except across a daylight-saving change, when
+ * it is 23 (March) or 25 (November) hours long. Historical offsets can
+ * change by a fraction of an hour.
  *
  * Each boundary is found by reading Toronto's wall clock, never by taking
  * four hours off an instant, and each call returns new `Date` objects.
  *
  * Takes 1000-01-01 to 9999-12-30: four-digit years, and an `end` that is
- * itself a four-digit business day. (Before year 100, `Date.UTC` reads a year
- * as 19xx, so `businessDayOf` cannot name those days to invert them.)
+ * itself a four-digit business day.
  */
 export declare function businessDayBounds(day: BusinessDay): BusinessDayBounds;
 /** One period: its number in the fiscal year and its first and last business days. */

@@ -13,6 +13,8 @@ let result;
 try {
   result = {
     days: starts.map(Date.parse).map(ms => [businessDayOf(ms - 1), businessDayOf(ms)]),
+    fractional: [-54_000_000.5, -54_000_000].map(businessDayOf),
+    lastDay: businessDayOf(Date.parse("+010000-01-01T09:00Z") - 0.25),
     fromDate: businessDayOf(businessDayBounds("2026-11-01").start),
     extraWeekPeriod: periodOf("2027-10-18", addWeek53(prefillFiscalYear("2026-10-13"))).period,
   };

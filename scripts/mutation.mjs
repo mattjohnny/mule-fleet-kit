@@ -501,7 +501,7 @@ const MUTATIONS = [
   {
     name: "businessDayBounds accepts days outside 1000-01-01 to 9999-12-30",
     file: "calendar.ts",
-    from: "  if (midnight < FIRST_BOUNDED_DAY || midnight > LAST_BOUNDED_DAY) {",
+    from: "  if (midnight < FIRST_BUSINESS_DAY || midnight > LAST_BOUNDED_DAY) {",
     to: "  if (false) {",
   },
   {
@@ -1762,6 +1762,49 @@ const MUTATIONS = [
     file: "http-security.ts",
     from: "return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;",
     to: "return obj[key];",
+  },
+  // --- 0.11.1: businessDayOf (fleet job 71) ---
+  {
+    name: "businessDayOf drops a negative fraction onto the cutoff",
+    file: "calendar.ts",
+    from: "Math.floor(instant)",
+    to: "Math.trunc(instant)",
+  },
+  {
+    name: "businessDayOf rounds a positive fraction onto the cutoff",
+    file: "calendar.ts",
+    from: "Math.floor(instant)",
+    to: "instant > 0 ? -Math.round(-instant) : Math.floor(instant)",
+  },
+  {
+    name: "businessDayOf trusts an overridden getTime instead of the stored instant",
+    file: "calendar.ts",
+    from: "Date.prototype.getTime.call(instant)",
+    to: "instant.getTime()",
+  },
+  {
+    name: "businessDayOf aliases BCE and short years to supported years",
+    file: "calendar.ts",
+    from: "if (ms < FIRST_BUSINESS_DAY)",
+    to: "if (false)",
+  },
+  {
+    name: "businessDayOf returns the day before the first supported cutoff",
+    file: "calendar.ts",
+    from: "day < FIRST_BUSINESS_DAY || day > LAST_BUSINESS_DAY",
+    to: "day > LAST_BUSINESS_DAY",
+  },
+  {
+    name: "businessDayOf returns a truncated date after the last supported day",
+    file: "calendar.ts",
+    from: "day < FIRST_BUSINESS_DAY || day > LAST_BUSINESS_DAY",
+    to: "day < FIRST_BUSINESS_DAY",
+  },
+  {
+    name: "businessDayOf rejects the last business day at local midnight",
+    file: "calendar.ts",
+    from: "day > LAST_BUSINESS_DAY",
+    to: "torontoDate > LAST_BUSINESS_DAY",
   },
 ];
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.1 — 2026-12-18
+
+- Fixed `businessDayOf` in the package root and `@mule/fleet-kit/calendar`.
+  Numeric instants just before 04:00 Toronto now stay on the previous trading
+  day even before 1970. A `Date` supplies its stored whole milliseconds.
+- A resulting trading day outside 1000-01-01 through 9999-12-31 now throws
+  `RangeError`. Callers handling provider timestamps should account for
+  refusals where older versions returned misleading or malformed dates.
+  `businessDayBounds` still accepts 1000-01-01 through 9999-12-30.
+
 ## 0.11.0 — 2026-12-17
 
 A minor release adding the pure `http-security` brick (`src/http-security.ts`,

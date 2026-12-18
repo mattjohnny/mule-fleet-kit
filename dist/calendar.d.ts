@@ -18,9 +18,10 @@ export interface BusinessDayBounds {
  * The instants a business day covers, `[start, end)`: 4 a.m. Toronto time on
  * the day's own date up to 4 a.m. Toronto time on the next date. The exact
  * inverse of {@link businessDayOf}: every instant in the window belongs to
- * `day`, and `end` belongs to the next business day. The window is 24 hours
- * except across a daylight-saving change, when it is 23 (March) or 25
- * (November) hours long.
+ * `day`, and `end` belongs to the next business day. Under today's Toronto
+ * rules the window is 24 hours except across a daylight-saving change, when
+ * it is 23 (March) or 25 (November) hours long. Historical offsets can
+ * change by a fraction of an hour.
  *
  * Each boundary is found by reading Toronto's wall clock, never by taking
  * four hours off an instant, and each call returns new `Date` objects.

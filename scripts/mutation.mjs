@@ -1774,7 +1774,7 @@ const MUTATIONS = [
     name: "businessDayOf rounds a positive fraction onto the cutoff",
     file: "calendar.ts",
     from: "Math.floor(instant)",
-    to: "instant > 0 ? Math.ceil(instant) : Math.floor(instant)",
+    to: "instant > 0 ? -Math.round(-instant) : Math.floor(instant)",
   },
   {
     name: "businessDayOf trusts an overridden getTime instead of the stored instant",

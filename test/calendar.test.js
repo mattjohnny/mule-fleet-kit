@@ -123,9 +123,11 @@ describe("business day: 4 a.m. to 4 a.m. Toronto time", () => {
       [Date.parse("2026-03-08T08:00Z"), "2026-03-07", "2026-03-08"],
       [Date.parse("2026-11-01T09:00Z"), "2026-10-31", "2026-11-01"],
     ]) {
-      assert.equal(businessDayOf(cutoff - 0.5), previous);
+      for (const delta of [0.5, 0.25]) {
+        assert.equal(businessDayOf(cutoff - delta), previous);
+        assert.equal(businessDayOf(cutoff + delta), day);
+      }
       assert.equal(businessDayOf(cutoff), day);
-      assert.equal(businessDayOf(cutoff + 0.5), day);
     }
     for (const ms of [-0.5, 0, 0.5]) assert.equal(businessDayOf(ms), "1969-12-31");
   });
@@ -148,25 +150,27 @@ describe("business day: 4 a.m. to 4 a.m. Toronto time", () => {
 
   it("starts the first business day at 04:00 Toronto local mean time (UTC−05:17:32)", () => {
     const first = Date.parse("1000-01-01T09:17:32Z");
+    const tick = 1 / 256; // Gap in milliseconds between adjacent doubles here.
     assert.equal(businessDayBounds("1000-01-01").start.getTime(), first);
     assert.throws(() => businessDayOf(new Date(first - 1)), RangeError);
-    assert.throws(() => businessDayOf(first - 0.5), RangeError);
+    assert.throws(() => businessDayOf(first - tick), RangeError);
     assert.equal(businessDayOf(first), "1000-01-01");
-    assert.equal(businessDayOf(first + 0.5), "1000-01-01");
+    assert.equal(businessDayOf(first + tick), "1000-01-01");
   });
 
   it("keeps the last business day through UTC and Toronto New Year until 04:00 EST", () => {
     const last = Date.parse("9999-12-31T09:00Z");
     const end = Date.parse("+010000-01-01T09:00Z");
+    const tick = 1 / 32; // The spacing is wider at the top of the range.
     assert.equal(businessDayBounds("9999-12-30").end.getTime(), last);
-    assert.equal(businessDayOf(last - 0.5), "9999-12-30");
+    assert.equal(businessDayOf(last - tick), "9999-12-30");
     assert.equal(businessDayOf(last), "9999-12-31");
-    assert.equal(businessDayOf(last + 0.5), "9999-12-31");
+    assert.equal(businessDayOf(last + tick), "9999-12-31");
     assert.equal(businessDayOf(at("+010000-01-01T00:00Z")), "9999-12-31");
     assert.equal(businessDayOf(at("+010000-01-01T05:00Z")), "9999-12-31");
-    assert.equal(businessDayOf(end - 0.5), "9999-12-31");
+    assert.equal(businessDayOf(end - tick), "9999-12-31");
     assert.throws(() => businessDayOf(end), RangeError);
-    assert.throws(() => businessDayOf(end + 0.5), RangeError);
+    assert.throws(() => businessDayOf(end + tick), RangeError);
     assert.throws(() => businessDayOf(new Date(end + 1)), RangeError);
     assert.throws(() => businessDayOf(at("+100000-07-01T12:00Z")), RangeError);
   });

@@ -364,7 +364,7 @@ describe("business day bounds: the instants a business day covers", () => {
     }
   });
 
-  test("takes 1000-01-01 to 9999-12-30 and refuses the days either side", () => {
+  it("takes 1000-01-01 to 9999-12-30 and refuses the days either side", () => {
     assert.equal(businessDayOf(businessDayBounds("1000-01-01").start), "1000-01-01");
     assert.equal(businessDayOf(businessDayBounds("9999-12-30").end), "9999-12-31");
     assert.throws(() => businessDayBounds("0999-12-31"), RangeError);

@@ -1582,6 +1582,187 @@ const MUTATIONS = [
     from: '"dist",',
     to: '"dist", "!dist/calendar.js",',
   },
+  // --- 0.11.0: pure http-security brick (fleet job 79) ---
+  {
+    name: "isProductionEnvironment ignores RENDER",
+    file: "http-security.ts",
+    from: 'return source.NODE_ENV === "production" || Boolean(source.RENDER);',
+    to: 'return source.NODE_ENV === "production";',
+  },
+  {
+    name: "isSecureRequest ignores req.secure",
+    file: "http-security.ts",
+    from: "return Boolean(req.secure) || isProductionEnvironment(env);",
+    to: "return isProductionEnvironment(env);",
+  },
+  {
+    name: "sessionCookieName drops __Host- prefix in secure mode",
+    file: "http-security.ts",
+    from: "return secure ? `__Host-${baseName}` : baseName;",
+    to: "return baseName;",
+  },
+  {
+    name: "sessionCookieName accepts an already-prefixed __Host- baseName",
+    file: "http-security.ts",
+    from: "if (COOKIE_PREFIX_GUARD.test(baseName)) {",
+    to: "if (false) {",
+  },
+  {
+    name: "session cookies default to SameSite=Lax instead of Strict",
+    file: "http-security.ts",
+    from: 'const resolved = sameSite ?? "Strict";',
+    to: 'const resolved = sameSite ?? "Lax";',
+  },
+  {
+    name: "session cookies allow SameSite=None",
+    file: "http-security.ts",
+    from: 'if (resolved !== "Strict" && resolved !== "Lax") {',
+    to: "if (false) {",
+  },
+  {
+    name: "serializeSessionCookie drops ; Secure on secure cookies",
+    file: "http-security.ts",
+    from: '  const secureAttr = secure ? "; Secure" : "";\n  return `${name}=${encodeURIComponent(token)};',
+    to: '  const secureAttr = "";\n  return `${name}=${encodeURIComponent(token)};',
+  },
+  {
+    name: "serializeExpiredSessionCookie allows __Host- without Secure",
+    file: "http-security.ts",
+    from: "if (useHostPrefix === true && !secure) {",
+    to: "if (false) {",
+  },
+  {
+    name: "readCookie accepts differing duplicate cookie values",
+    file: "http-security.ts",
+    from: 'if (rejectDuplicates === "differing" && decoded.some((value) => value !== decoded[0])) {',
+    to: "if (false) {",
+  },
+  {
+    name: "readCookie accepts identical duplicates under rejectDuplicates: any",
+    file: "http-security.ts",
+    from: 'if (rejectDuplicates === "any" && matches.length !== 1) return null;',
+    to: "if (false) return null;",
+  },
+  {
+    name: "readSessionCookie falls back to legacy cookie when __Host- is present but invalid or duplicated",
+    file: "http-security.ts",
+    from: "    if (findRawCookieEntries(header, hostName).length > 0) {\n      return readCookie(header, hostName, { rejectDuplicates });\n    }\n    return readCookie(header, baseName, { rejectDuplicates });",
+    to: "    return readCookie(header, hostName, { rejectDuplicates }) ?? readCookie(header, baseName, { rejectDuplicates });",
+  },
+  {
+    name: "normalizeOrigin allows userinfo in URL authority",
+    file: "http-security.ts",
+    from: 'if (authority.includes("@")) return null;',
+    to: "if (false) return null;",
+  },
+  {
+    name: "normalizeOrigin accepts non-http/https schemes",
+    file: "http-security.ts",
+    from: 'if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;',
+    to: "if (false) return null;",
+  },
+  {
+    name: "requestOriginIs parses Origin instead of exact string comparison",
+    file: "http-security.ts",
+    from: "return Boolean(expected && rawOrigin && rawOrigin === expected);",
+    to: "return Boolean(expected && rawOrigin && normalizeOrigin(rawOrigin) === expected);",
+  },
+  {
+    name: "requestCameFrom falls back to Referer when a wrong Origin header is present",
+    file: "http-security.ts",
+    from: "  if (rawOrigin !== undefined) {\n    return rawOrigin === expected;\n  }",
+    to: "  if (rawOrigin === expected) {\n    return true;\n  }",
+  },
+  {
+    name: "requestIsSameOrigin ignores Sec-Fetch-Site: cross-site",
+    file: "http-security.ts",
+    from: '  if (secFetchSites.includes("cross-site")) {\n    return false;\n  }',
+    to: "  if (false) {\n    return false;\n  }",
+  },
+  {
+    name: "requestIsSameOrigin falls back to request Host when appUrls is empty string",
+    file: "http-security.ts",
+    from: 'const allowRequestHost = own(opts, "allowRequestHost") ?? rawAppUrls === undefined;',
+    to: 'const allowRequestHost = own(opts, "allowRequestHost") ?? !rawAppUrls;',
+  },
+  {
+    name: "requestIsSameOrigin accepts malformed Host header with path or userinfo",
+    file: "http-security.ts",
+    from: '  if (HOST_DISALLOWED_CHARS.test(host)) return null;\n  try {\n    const parsed = new URL(`${protocol}://${host}`);\n    if (parsed.protocol !== `${protocol}:`) return null;\n    if (parsed.username !== "" || parsed.password !== "") return null;\n    if (parsed.pathname !== "/" || parsed.search !== "" || parsed.hash !== "") return null;\n    if (parsed.hostname === "" || parsed.origin === "null") return null;\n    const loweredHost = host.toLowerCase();\n    const defaultPort = protocol === "https" ? "443" : "80";\n    if (\n      loweredHost !== parsed.host &&\n      loweredHost !== `${parsed.hostname}:${defaultPort}`\n    ) {\n      return null;\n    }\n    return parsed.origin;',
+    to: '  try {\n    const parsed = new URL(`${protocol}://${host}`);\n    return parsed.origin;',
+  },
+  {
+    name: "createSameOriginMiddleware allows cross-site unsafe requests",
+    file: "http-security.ts",
+    from: "if (requestIsSameOrigin(req, originOptions)) {",
+    to: "if (true) {",
+  },
+  {
+    name: "createRateLimiter spends globalCount on caller-refused requests (#61 lockout bug)",
+    file: "http-security.ts",
+    from: '    if (live && live.count >= max) {\n      refuse(req, res, "caller", live.resetAt, currentNow);\n      return;\n    }',
+    to: '    if (live && live.count >= max) {\n      globalCount += 1;\n      refuse(req, res, "caller", live.resetAt, currentNow);\n      return;\n    }',
+  },
+  {
+    name: "createRateLimiter increments caller bucket on global-cap rejection",
+    file: "http-security.ts",
+    from: '    if (effectiveGlobalMax !== null && globalCount >= effectiveGlobalMax) {\n      refuse(req, res, "global", globalResetAt, currentNow);\n      return;\n    }',
+    to: '    if (effectiveGlobalMax !== null && globalCount >= effectiveGlobalMax) {\n      if (live) live.count += 1;\n      refuse(req, res, "global", globalResetAt, currentNow);\n      return;\n    }',
+  },
+  {
+    name: "createRateLimiter skips maxKeys capacity refusal",
+    file: "http-security.ts",
+    from: '      if (attempts.size >= maxKeys) {\n        refuse(req, res, "capacity", globalResetAt, currentNow);\n        return;\n      }',
+    to: '      if (false) {\n        refuse(req, res, "capacity", globalResetAt, currentNow);\n        return;\n      }',
+  },
+  {
+    name: "createRateLimiter ignores globalMax: null",
+    file: "http-security.ts",
+    from: "if (effectiveGlobalMax !== null && globalCount >= effectiveGlobalMax) {",
+    to: "if (globalCount >= (effectiveGlobalMax ?? max)) {",
+  },
+  {
+    name: "createRateLimiter lets a throwing onReject hook bypass the 429 response",
+    file: "http-security.ts",
+    from: "      try {\n        onReject(req, res, { scope, retryAfterSeconds });\n      } catch {\n        // Never let an observer failure bypass the 429 refusal.\n      }",
+    to: "      onReject(req, res, { scope, retryAfterSeconds });",
+  },
+  {
+    name: "buildContentSecurityPolicy allows unsafe-inline and unsafe-eval",
+    file: "http-security.ts",
+    from: "    NO_UNSAFE_DIRECTIVES.has(directiveKey) &&\n    FORBIDDEN_UNSAFE_TOKENS.has(token.toLowerCase())",
+    to: "    false",
+  },
+  {
+    name: "buildContentSecurityPolicy allows whitespace and directive smuggling in CSP tokens",
+    file: "http-security.ts",
+    from: 'if (typeof token !== "string" || token.length === 0 || CSP_TOKEN_FORBIDDEN_CHARS.test(token)) {',
+    to: 'if (typeof token !== "string" || token.length === 0) {',
+  },
+  {
+    name: "buildContentSecurityPolicy allows weakening frame-ancestors away from none",
+    file: "http-security.ts",
+    from: "if (!frameAncestors || frameAncestors.length !== 1 || frameAncestors[0] !== \"'none'\") {",
+    to: "if (false) {",
+  },
+  {
+    name: "applySecurityHeaders omits Strict-Transport-Security in production",
+    file: "http-security.ts",
+    from: "if ((resolved.hsts ?? isProductionEnvironment()) === true) {",
+    to: "if (false) {",
+  },
+  {
+    name: "applySecurityHeaders omits X-Content-Type-Options: nosniff",
+    file: "http-security.ts",
+    from: '  headers.push(["X-Content-Type-Options", "nosniff"]);\n',
+    to: "",
+  },
+  {
+    name: "http-security reads inherited options from a polluted Object.prototype",
+    file: "http-security.ts",
+    from: "return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;",
+    to: "return obj[key];",
+  },
 ];
 
 // Keep evidence outside the package, and never overwrite an earlier campaign.
@@ -1660,6 +1841,7 @@ function suite(name) {
     "test/terminal-error.test.js", "test/calendar.test.js", "test/calendar-package.test.js",
     "test/audit-event.test.js", "test/audit-event-types.test.js",
     "test/notices.test.js", "test/backup-archive.test.js", "test/backup-schedule.test.js",
+    "test/http-security.test.js",
   ]);
   let events;
   try {

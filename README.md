@@ -10,9 +10,11 @@ its routes, thresholds, roles, and responses.
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.11.0
+npm install github:mattjohnny/mule-fleet-kit#v0.11.1
 ```
 
+**v0.11.1** fixes fractional instants and year limits in the
+[business calendar](#business-calendar) on both server and browser.
 **v0.11.0** adds the pure [HTTP security](#http-security) brick (`__Host-`
 session cookie helpers, strict `Origin`/same-origin verification, `#61`-safe
 `createRateLimiter`, and security headers / CSP builder matching Smallwares
@@ -493,8 +495,13 @@ periodOf("2026-11-07", [fy2027]); // { fiscalYear: 2027, period: 1, start: "2026
 
 - **A business day** runs 4 a.m. to 4 a.m. Toronto time and is written as the
   `YYYY-MM-DD` it starts on. `businessDayOf` takes a `Date` or epoch
-  milliseconds. The day is 23 hours long when clocks go forward and 25 when
-  they go back.
+  milliseconds. Pass a number to preserve fractions. For example,
+  `businessDayOf(-54000000.5)` is `1969-12-30`. A `Date` stores only whole
+  milliseconds, so `businessDayOf(new Date(-54000000.5))` sees the exact
+  cutoff and returns `1969-12-31`. A Toronto business day outside
+  1000-01-01 through 9999-12-31 throws `RangeError`. The last day continues
+  until 04:00 Toronto time on January 1 of year 10000. Spring and fall
+  clock changes give 23- and 25-hour business days.
 - **`businessDayBounds(day)`** is its inverse: the instants `[start, end)` the
   business day covers, as two new `Date`s. Every instant from `start` up to
   `end` belongs to `day`; `end` is the next day's `start`. Each boundary is
@@ -839,7 +846,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 283 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 290 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

@@ -9,6 +9,7 @@
 // It compares every day from 1883-01-01 (before Toronto adopted standard time)
 // to 2100-12-31, and every 97th day across the kit's whole 1000-01-01 to
 // 9999-12-30 range, and prints each difference and a summary line.
+import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { businessDayBounds, businessDayOf } from "../dist/index.js";
@@ -50,7 +51,11 @@ for (const d of days()) {
   }
   const hours = (kit.end - kit.start) / 3_600_000;
   lengths.set(hours, (lengths.get(hours) ?? 0) + 1);
-  if (businessDayOf(kit.start) !== d || businessDayOf(kit.end.getTime() - 1) !== d || businessDayOf(kit.start.getTime() - 1) === d) {
+  const previous = kit.start.getTime() - 1;
+  const first = d === "1000-01-01";
+  if (first) assert.throws(() => businessDayOf(previous), RangeError);
+  if (businessDayOf(kit.start) !== d || businessDayOf(kit.end.getTime() - 1) !== d ||
+      (!first && businessDayOf(previous) === d)) {
     notInverse += 1;
     console.log(`NOT-INVERSE ${d}`);
   }

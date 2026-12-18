@@ -77,6 +77,8 @@ test("the standalone calendar changes day at 04:00 Toronto on a non-Toronto host
       ["2026-10-31", "2026-11-01"],
       ["2026-12-31", "2027-01-01"],
     ],
+    fractional: ["1969-12-30", "1969-12-31"],
+    lastDay: "9999-12-31",
     fromDate: "2026-11-01",
     extraWeekPeriod: 13,
   });

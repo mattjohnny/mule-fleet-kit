@@ -110,10 +110,14 @@ before(async () => {
       state.socket.destroy();
       await reader.closed.catch(() => { state.broken++; });
       reader.releaseLock();
-    } else if (state.fault.how === "limit during discard") {
+    } else if (/discard/.test(state.fault.how)) {
       const { body } = response;
       const cancel = body.cancel.bind(body);
-      body.cancel = () => { state.fire(); return cancel(); };
+      body.cancel = async () => {
+        if (state.fault.how === "limit as the discard starts") state.fire();
+        await cancel();
+        if (state.fault.how === "limit as the discard ends") state.fire();
+      };
     } else {
       // By then the client is reading the body.
       setImmediate(() => (state.fault.how === "cut off while read" ? state.socket.destroy() : state.reach()));
@@ -213,14 +217,16 @@ test("an upload is sent once when its answer is lost, before the reply starts or
 });
 
 test("a limit that ends while a refusal is thrown away names the error and stops the retry", async () => {
-  for (const status of [503, 400])
-    for (const [limit, [expected, fire]] of Object.entries(LIMITS)) {
-      start({ call: UPLOAD, how: "limit during discard", status, headers: { "retry-after": "0" } });
-      const stop = new AbortController();
-      state.fire = () => fire(stop);
-      assert.equal(await archive(stop.signal), expected, `${status}, ${limit}`);
-      assert.deepEqual([count(UPLOAD), count(UPLOAD_URL), state.stored.length], [1, 1, 0], `${status}, ${limit}: nothing more was sent`);
-    }
+  for (const how of ["limit as the discard starts", "limit as the discard ends"])
+    for (const status of [503, 400])
+      for (const [limit, [expected, fire]] of Object.entries(LIMITS)) {
+        const label = `${status}, ${limit}, ${how}`;
+        start({ call: UPLOAD, how, status, headers: { "retry-after": "0" } });
+        const stop = new AbortController();
+        state.fire = () => fire(stop);
+        assert.equal(await archive(stop.signal), expected, label);
+        assert.deepEqual([count(UPLOAD), count(UPLOAD_URL), state.stored.length], [1, 1, 0], `${label}: nothing more was sent`);
+      }
 });
 
 test("each limit is held while its work runs and let go when that work ends, well or badly", async () => {

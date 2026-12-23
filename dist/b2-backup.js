@@ -22,6 +22,14 @@ export function checkSignal(signal) {
     if (signal.aborted)
         fail(signal.reason?.name === "TimeoutError" ? "run_deadline_exceeded" : "cancelled");
 }
+/** On Node 20 a memory clean-up drops a timeout that only a combined signal
+ * refers to, so the limit is never reached. A listener holds it. Call the
+ * result when the work ends. */
+export function hold(timeout) {
+    const listener = () => { };
+    timeout.addEventListener("abort", listener);
+    return () => timeout.removeEventListener("abort", listener);
+}
 export function validPath(path) {
     return typeof path === "string" && path.length <= 1024
         && path.split("/").every((part) => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(part));
@@ -71,13 +79,18 @@ function checkLock(value) {
 }
 // Hold the deadline through the body. Stream downloads directly into the
 // hashes. Buffer only bounded metadata. Never read a provider's error text.
+// Before Node 24, when fetch refuses redirects, a memory clean-up can cut its
+// link between the deadline and the body. So the body is read through a stream
+// that carries the deadline itself (nodejs/undici#4627).
 async function request(target, { signal, size = 0, upload, onChunk }) {
     for (let attempt = 0; attempt < 3; attempt++) {
         checkSignal(signal);
         const { url, init } = await target(attempt);
         checkSignal(signal);
         const timeoutMs = 30_000 + Math.ceil(size / (256 * 1024)) * 1000;
-        const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+        const timeout = AbortSignal.timeout(timeoutMs);
+        const release = hold(timeout);
+        const deadline = AbortSignal.any([signal, timeout]);
         let pause = 1000 * 2 ** attempt;
         try {
             const response = await fetch(url, { ...init, redirect: "error", signal: deadline });
@@ -86,7 +99,8 @@ async function request(target, { signal, size = 0, upload, onChunk }) {
                     fail("missing_response_body");
                 const chunks = [];
                 let count = 0;
-                for await (const chunk of response.body) {
+                const limited = response.body.pipeThrough(new TransformStream(), { signal: deadline });
+                for await (const chunk of limited) {
                     count += chunk.byteLength;
                     if (count > (onChunk ? size : MAX_JSON))
                         fail("response_too_large");
@@ -98,17 +112,22 @@ async function request(target, { signal, size = 0, upload, onChunk }) {
                 deadline.throwIfAborted();
                 return { response, body: Buffer.concat(chunks) };
             }
-            await response.body?.cancel();
-            deadline.throwIfAborted();
-            const retryable = response.status === 429 || response.status === 503 || (upload && response.status === 408);
-            if (!retryable || attempt === 2)
-                fail(upload ? "upload_rejected" : "provider_request_failed");
+            const retryable = attempt < 2 &&
+                (response.status === 429 || response.status === 503 || (upload && response.status === 408));
             const after = response.headers.get("retry-after");
-            if (after !== null) {
-                if (!/^\d+$/.test(after) || Number(after) > 30)
-                    fail("provider_retry_deferred");
+            const deferred = after !== null && (!/^\d+$/.test(after) || Number(after) > 30);
+            // Another try needs nothing from this body, so it may have arrived cut off.
+            await response.body?.cancel().catch((error) => {
+                if (!retryable || deferred)
+                    throw error;
+            });
+            deadline.throwIfAborted();
+            if (!retryable)
+                fail(upload ? "upload_rejected" : "provider_request_failed");
+            if (deferred)
+                fail("provider_retry_deferred");
+            if (after !== null)
                 pause = Number(after) * 1000;
-            }
         }
         catch (error) {
             // Connection loss, timeout or a malformed success is ambiguous. Never
@@ -117,6 +136,9 @@ async function request(target, { signal, size = 0, upload, onChunk }) {
             if (error instanceof BackupUploadError)
                 throw error;
             fail("transport_failed_or_timed_out");
+        }
+        finally {
+            release();
         }
         await delay(pause, undefined, { signal }).catch(() => checkSignal(signal));
     }

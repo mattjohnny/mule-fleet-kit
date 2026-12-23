@@ -10,9 +10,13 @@ its routes, thresholds, roles, and responses.
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.11.1
+npm install github:mattjohnny/mule-fleet-kit#v0.11.2
 ```
 
+**v0.11.2** fixes two faults in the
+[off-site backup](#verified-off-site-backups) uploader: a Backblaze reply that
+stalls no longer outlives its time limits, and a refusal that arrives cut off
+is tried again like a whole one.
 **v0.11.1** fixes fractional instants and year limits in the
 [business calendar](#business-calendar) on both server and browser.
 **v0.11.0** adds the pure [HTTP security](#http-security) brick (`__Host-`
@@ -422,7 +426,12 @@ Every run gets a UTC timestamp and a random suffix. The kit uploads each
 object under `<prefix><runId>/`. It checks the SSE-B2 receipt and downloads
 that exact version by ID, matching the name, ID, length, SHA-1, SHA-256 and
 the stored SHA-256 metadata. An ambiguous write is never replayed. An explicit
-408, 429 or 503 on upload can be retried twice with a fresh upload URL. A
+408, 429 or 503 on upload can be retried twice with a fresh upload URL, even
+when that refusal arrives cut off. Each try of a call has its own time limit,
+and an archive's calls share one hour. Those limits and the caller's `signal`
+also end a Backblaze reply that starts and never finishes. (On Node 20 a caller
+that combines a timer of its own into `signal` must keep a listener on that
+timer, or a memory clean-up can drop it. Node 22 and later keep it.) A
 readable bucket policy must show at least 30 days of compliance retention.
 An explicit refusal to expose Object Lock is allowed for the restricted key.
 Verify the policy separately during setup and check the first live version.
@@ -846,7 +855,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 290 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 306 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and
@@ -854,6 +863,9 @@ every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 mutation-tested is not evidence; the fleet's
 [verification bar](https://github.com/mattjohnny/mule-fleet-docs/blob/main/standards.md)
 now says so in writing.
+
+Run it on Node 22, as CI does. The defects that read a Backblaze reply without
+its limit show only there: Node 24 keeps that limit by itself.
 
 If you add behaviour, add a mutation for it. If a mutation survives, the suite
 has a hole at exactly that point — that is the finding, not a nuisance.

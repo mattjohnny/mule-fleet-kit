@@ -177,12 +177,12 @@ test("a refusal that is tried again when whole is tried again when it arrives cu
         const label = `${status}, ${call}, ${how}, ${asked ? "Retry-After: " + asked : "no Retry-After"}`;
         start({ call, how, status, times: 2, headers: asked && { "retry-after": asked } });
         const outcome = await object();
-        assert.equal(state.broken, how === "whole" ? 0 : 2, `${label}: the body had failed before the client saw it`);
-        assert.equal(outcome, "verified", label);
         assert.equal(count(call), 3, `${label}: tried twice more`);
+        assert.equal(outcome, "verified", label);
         assert.deepEqual(state.waits, waits, `${label}: waits`);
         assert.equal(count(UPLOAD_URL), call === UPLOAD || call === UPLOAD_URL ? 3 : 1, `${label}: a fresh address for each new upload`);
         assert.equal(state.stored.length, 1, `${label}: stored once`);
+        assert.equal(state.broken, how === "whole" ? 0 : 2, `${label}: the body had failed before the client saw it`);
       }
 });
 
@@ -194,9 +194,9 @@ test("a cut-off refusal that is not tried again keeps its error and its number o
     const label = `${status}, ${call}`;
     start({ call, how: "cut off", status, times, headers: { "retry-after": after ?? "0" } });
     assert.equal(await object(), "transport_failed_or_timed_out", label);
-    assert.equal(state.broken, times, `${label}: the body had failed before the client saw it`);
     assert.equal(count(call), times, `${label}: tries`);
     assert.equal(state.stored.length, call === DOWNLOAD ? 1 : 0, `${label}: stored`);
+    assert.equal(state.broken, times, `${label}: the body had failed before the client saw it`);
   }
 });
 

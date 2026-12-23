@@ -2,7 +2,7 @@
 // sanitize it, and supply fixed logical names and streams of the clean bytes.
 // This module never opens files, walks directories, or chooses a retention policy.
 import { randomBytes } from "node:crypto";
-import { BackupUploadError, checkSignal, createB2BackupClient, fail, validPath } from "./b2-backup.js";
+import { BackupUploadError, checkSignal, createB2BackupClient, fail, hold, validPath } from "./b2-backup.js";
 import { logEvent } from "./telemetry.js";
 import { pingHeartbeat } from "./jobs.js";
 const MIB = 1024 * 1024;
@@ -87,9 +87,17 @@ export async function uploadBackupArchive(options) {
     const enabled = settings(app, envPrefix, env);
     if (!enabled)
         return { status: "disabled" };
-    const { config, maxBytes, heartbeat } = enabled;
     const deadline = AbortSignal.timeout(60 * 60_000);
-    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    const release = hold(deadline);
+    try {
+        return await sendArchive(options, enabled, options.signal ? AbortSignal.any([options.signal, deadline]) : deadline);
+    }
+    finally {
+        release();
+    }
+}
+async function sendArchive(options, { config, maxBytes, heartbeat }, signal) {
+    const { app } = options;
     const client = await createB2BackupClient(config, signal);
     const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(8).toString("hex")}`;
     const root = `${config.prefix}${runId}/`;

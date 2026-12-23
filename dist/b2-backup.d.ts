@@ -22,5 +22,8 @@ export declare class BackupUploadError extends Error {
 }
 export declare function fail(code: string): never;
 export declare function checkSignal(signal: AbortSignal): void;
+/** Node 20 drops a timeout that only a combined signal refers to, and the limit
+ * is never reached. A listener holds it. Call the result when the work ends. */
+export declare function hold(timeout: AbortSignal): () => void;
 export declare function validPath(path: string): boolean;
 export declare function createB2BackupClient(config: B2BackupConfig, signal: AbortSignal): Promise<B2BackupClient>;

@@ -173,7 +173,7 @@ const RETRIED = [...CALLS.flatMap((call) => [[429, call], [503, call]]), [408, U
 test("a refusal that is tried again when whole is tried again when it arrives cut off", async () => {
   for (const how of ["whole", "cut off"])
     for (const [status, call] of RETRIED)
-      for (const [asked, waits] of [[undefined, [1000, 2000]], ["5", [5000, 5000]]]) {
+      for (const [asked, waits] of [[undefined, [1000, 2000]], ["30", [30_000, 30_000]]]) {
         const label = `${status}, ${call}, ${how}, ${asked ? "Retry-After: " + asked : "no Retry-After"}`;
         start({ call, how, status, times: 2, headers: asked && { "retry-after": asked } });
         const outcome = await object();
@@ -186,18 +186,21 @@ test("a refusal that is tried again when whole is tried again when it arrives cu
       }
 });
 
-test("a cut-off refusal that is not tried again keeps its error and its number of tries", async () => {
-  for (const [status, call, times, after] of [
-    [401, AUTHORIZE, 1], [400, UPLOAD, 1], [500, DOWNLOAD, 1], [408, DOWNLOAD, 1],
-    [503, BUCKETS, 3], [408, UPLOAD, 3], [429, UPLOAD, 1, "31"], [429, UPLOAD_URL, 1, "soon"],
-  ]) {
-    const label = `${status}, ${call}`;
-    start({ call, how: "cut off", status, times, headers: { "retry-after": after ?? "0" } });
-    assert.equal(await object(), "transport_failed_or_timed_out", label);
-    assert.equal(count(call), times, `${label}: tries`);
-    assert.equal(state.stored.length, call === DOWNLOAD ? 1 : 0, `${label}: stored`);
-    assert.equal(state.broken, times, `${label}: the body had failed before the client saw it`);
-  }
+test("a refusal that is not tried again keeps its error and its number of tries, whole or cut off", async () => {
+  for (const [status, call, times, after, error] of [
+    [401, AUTHORIZE, 1, "0", "provider_request_failed"], [400, UPLOAD, 1, "31", "upload_rejected"],
+    [500, DOWNLOAD, 1, "0", "provider_request_failed"], [408, DOWNLOAD, 1, "0", "provider_request_failed"],
+    [503, BUCKETS, 3, "0", "provider_request_failed"], [408, UPLOAD, 3, "0", "upload_rejected"],
+    [429, UPLOAD, 1, "31", "provider_retry_deferred"], [429, UPLOAD_URL, 1, "soon", "provider_retry_deferred"],
+  ])
+    for (const how of ["whole", "cut off"]) {
+      const label = `${status}, ${call}, ${how}`;
+      start({ call, how, status, times, headers: { "retry-after": after } });
+      assert.equal(await object(), how === "whole" ? error : "transport_failed_or_timed_out", label);
+      assert.equal(count(call), times, `${label}: tries`);
+      assert.equal(state.stored.length, call === DOWNLOAD ? 1 : 0, `${label}: stored`);
+      assert.equal(state.broken, how === "whole" ? 0 : times, `${label}: the body had failed before the client saw it`);
+    }
 });
 
 test("an upload is sent once when its answer is lost, before the reply starts or halfway through the receipt", async () => {
@@ -209,14 +212,15 @@ test("an upload is sent once when its answer is lost, before the reply starts or
   }
 });
 
-test("a limit that ends while a refusal is thrown away stops the retry", async () => {
-  for (const [limit, [expected, fire]] of Object.entries(LIMITS)) {
-    start({ call: UPLOAD, how: "limit during discard", status: 503, headers: { "retry-after": "0" } });
-    const stop = new AbortController();
-    state.fire = () => fire(stop);
-    assert.equal(await archive(stop.signal), expected, limit);
-    assert.deepEqual([count(UPLOAD), count(UPLOAD_URL), state.stored.length], [1, 1, 0], `${limit}: nothing more was sent`);
-  }
+test("a limit that ends while a refusal is thrown away names the error and stops the retry", async () => {
+  for (const status of [503, 400])
+    for (const [limit, [expected, fire]] of Object.entries(LIMITS)) {
+      start({ call: UPLOAD, how: "limit during discard", status, headers: { "retry-after": "0" } });
+      const stop = new AbortController();
+      state.fire = () => fire(stop);
+      assert.equal(await archive(stop.signal), expected, `${status}, ${limit}`);
+      assert.deepEqual([count(UPLOAD), count(UPLOAD_URL), state.stored.length], [1, 1, 0], `${status}, ${limit}: nothing more was sent`);
+    }
 });
 
 test("each limit is held while its work runs and let go when that work ends, well or badly", async () => {

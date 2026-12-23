@@ -1583,7 +1583,7 @@ const MUTATIONS = [
     to: "    }",
   },
   {
-    name: "backup upload lets Node 20 drop a call's own limit once the reply begins",
+    name: "backup upload lets go of a call's own limit while its reply is still being read",
     file: "b2-backup.ts",
     from: "      if (response.status === 200) {",
     to: "      release();\n      if (response.status === 200) {",
@@ -1641,6 +1641,14 @@ const MUTATIONS = [
     file: "b2-backup.ts",
     from: "if (after !== null) pause = Number(after) * 1000;",
     to: "",
+  },
+  {
+    name: "backup upload calls a final refusal a long wait",
+    file: "b2-backup.ts",
+    from: `      if (!retryable) fail(upload ? "upload_rejected" : "provider_request_failed");
+      if (deferred) fail("provider_retry_deferred");`,
+    to: `      if (deferred) fail("provider_retry_deferred");
+      if (!retryable) fail(upload ? "upload_rejected" : "provider_request_failed");`,
   },
   {
     name: "backup upload plans another try after its last one",

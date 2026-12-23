@@ -429,7 +429,9 @@ the stored SHA-256 metadata. An ambiguous write is never replayed. An explicit
 408, 429 or 503 on upload can be retried twice with a fresh upload URL, even
 when that refusal arrives cut off. Each try of a call has its own time limit,
 and an archive's calls share one hour. Those limits and the caller's `signal`
-also end a Backblaze reply that starts and never finishes. A
+also end a Backblaze reply that starts and never finishes. (On Node 20 a caller
+that combines a timer of its own into `signal` must keep a listener on that
+timer, or a memory clean-up can drop it. Node 22 and later keep it.) A
 readable bucket policy must show at least 30 days of compliance retention.
 An explicit refusal to expose Object Lock is allowed for the restricted key.
 Verify the policy separately during setup and check the first live version.
@@ -853,7 +855,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 305 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 306 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

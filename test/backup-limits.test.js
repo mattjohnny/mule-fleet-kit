@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
 import http from "node:http";
-import { setTimeout as delay } from "node:timers/promises";
+import { syncBuiltinESMExports } from "node:module";
+import timers from "node:timers/promises";
 import v8 from "node:v8";
 import vm from "node:vm";
 import { createB2BackupClient, uploadBackupArchive } from "../dist/index.js";
@@ -30,7 +31,7 @@ const digest = (algorithm, data) => createHash(algorithm).update(data).digest("h
 // One case at a time. `fault` says which call goes wrong, how, and how often.
 let state;
 function start(fault = {}) {
-  state = { fault: { status: 200, times: 1, ...fault }, calls: [], stored: [], timers: [], unheld: [], broken: 0 };
+  state = { fault: { status: 200, times: 1, ...fault }, calls: [], stored: [], timers: [], waits: [], unheld: [], broken: 0 };
   state.reached = new Promise((resolve) => { state.reach = resolve; });
   state.closed = new Promise((resolve) => { state.close = resolve; });
 }
@@ -74,12 +75,17 @@ const server = http.createServer(async (req, res) => {
   if (fault.how === "no answer") return req.socket.destroy();
   res.writeHead(fault.status, { ...headers, ...fault.headers, "x-faulty": "1" });
   if (fault.how === "whole") return res.end(data);
-  // Neither of these ends: one withholds half the bytes, the other only the end.
+  // None of these ends: they withhold half the bytes, or only the end.
   res.write(fault.how === "every byte, no end" ? data : data.subarray(0, data.length >> 1));
+  if (fault.how === "dribbles") {
+    const drip = setInterval(() => res.write(" "), 5);
+    req.socket.once("close", () => clearInterval(drip));
+  }
 });
 
 const realFetch = globalThis.fetch;
 const realTimeout = AbortSignal.timeout;
+const realDelay = timers.setTimeout;
 const held = ({ signal }) => getEventListeners(signal, "abort").length > 0;
 before(async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -90,6 +96,9 @@ before(async () => {
     state.timers.push({ ms, signal: controller.signal, fire });
     return controller.signal;
   };
+  // The uploader's pauses are recorded, not waited for.
+  timers.setTimeout = (ms, value, options) => { state.waits.push(ms); return realDelay(0, value, options); };
+  syncBuiltinESMExports();
   globalThis.fetch = async (input, init) => {
     const { pathname } = new URL(input);
     if (!pathname.endsWith("/ping") && !(held(state.timers[0]) && held(state.timers.at(-1)))) state.unheld.push(pathname);
@@ -105,13 +114,18 @@ before(async () => {
       const { body } = response;
       const cancel = body.cancel.bind(body);
       body.cancel = () => { state.fire(); return cancel(); };
-    } else setImmediate(state.reach); // by then the client is reading the body
+    } else {
+      // By then the client is reading the body.
+      setImmediate(() => (state.fault.how === "cut off while read" ? state.socket.destroy() : state.reach()));
+    }
     return response;
   };
 });
 after(() => {
   globalThis.fetch = realFetch;
   AbortSignal.timeout = realTimeout;
+  timers.setTimeout = realDelay;
+  syncBuiltinESMExports();
   server.closeAllConnections();
   server.close();
 });
@@ -121,7 +135,7 @@ const archive = (signal) => uploadBackupArchive({ app: "test-app", envPrefix: "T
   files: [{ path: "database.db.part-000001", bytes }] }).then(({ status }) => status, code);
 const object = () => createB2BackupClient(config, new AbortController().signal)
   .then((client) => client.upload(bytes, prefix + "run/database.db", "application/octet-stream")).then(() => "verified", code);
-const soon = (promise) => Promise.race([promise, delay(1000, "still waiting", { ref: false })]);
+const soon = (promise) => Promise.race([promise, realDelay(1000, "still waiting", { ref: false })]);
 
 const LIMITS = {
   "the call's own limit": ["transport_failed_or_timed_out", () => state.timers.at(-1).fire()],
@@ -129,8 +143,8 @@ const LIMITS = {
   "the caller's stop": ["cancelled", (stop) => stop.abort(new Error("credential"))],
 };
 
-test("every limit ends a call whose reply never starts, stops halfway or never ends, after a memory clean-up", async () => {
-  for (const how of ["never starts", "stops halfway", "every byte, no end"])
+test("every limit ends a call whose reply never starts, stops halfway, dribbles or never ends, after a memory clean-up", async () => {
+  for (const how of ["never starts", "stops halfway", "dribbles", "every byte, no end"])
     for (const call of CALLS)
       for (const [limit, [expected, fire]] of Object.entries(LIMITS)) {
         const label = `${limit}, ${call}, ${how}`;
@@ -141,6 +155,7 @@ test("every limit ends a call whose reply never starts, stops halfway or never e
         for (let i = 0; i < 3; i++) { collect(); await new Promise(setImmediate); }
         assert.deepEqual([state.timers[0].ms, state.timers.at(-1).ms],
           [3_600_000, call === UPLOAD || call === DOWNLOAD ? 31_000 : 30_000], label);
+        assert.ok(held(state.timers[0]) && held(state.timers.at(-1)), `${label}: both limits are held while it waits`);
         const requests = state.calls.length;
         fire(stop);
         // Both answers are in hand before anything here touches the socket.
@@ -157,16 +172,18 @@ const RETRIED = [...CALLS.flatMap((call) => [[429, call], [503, call]]), [408, U
 
 test("a refusal that is tried again when whole is tried again when it arrives cut off", async () => {
   for (const how of ["whole", "cut off"])
-    for (const [status, call] of RETRIED) {
-      const label = `${status}, ${call}, ${how}`;
-      start({ call, how, status, headers: { "retry-after": "0" } });
-      const outcome = await object();
-      assert.equal(state.broken, how === "whole" ? 0 : 1, `${label}: the body had failed before the client saw it`);
-      assert.equal(outcome, "verified", label);
-      assert.equal(count(call), 2, `${label}: tried once more`);
-      assert.equal(count(UPLOAD_URL), call === UPLOAD || call === UPLOAD_URL ? 2 : 1, `${label}: a fresh address for a new upload`);
-      assert.equal(state.stored.length, 1, `${label}: stored once`);
-    }
+    for (const [status, call] of RETRIED)
+      for (const [asked, waits] of [[undefined, [1000, 2000]], ["5", [5000, 5000]]]) {
+        const label = `${status}, ${call}, ${how}, ${asked ? "Retry-After: " + asked : "no Retry-After"}`;
+        start({ call, how, status, times: 2, headers: asked && { "retry-after": asked } });
+        const outcome = await object();
+        assert.equal(state.broken, how === "whole" ? 0 : 2, `${label}: the body had failed before the client saw it`);
+        assert.equal(outcome, "verified", label);
+        assert.equal(count(call), 3, `${label}: tried twice more`);
+        assert.deepEqual(state.waits, waits, `${label}: waits`);
+        assert.equal(count(UPLOAD_URL), call === UPLOAD || call === UPLOAD_URL ? 3 : 1, `${label}: a fresh address for each new upload`);
+        assert.equal(state.stored.length, 1, `${label}: stored once`);
+      }
 });
 
 test("a cut-off refusal that is not tried again keeps its error and its number of tries", async () => {
@@ -184,9 +201,10 @@ test("a cut-off refusal that is not tried again keeps its error and its number o
 });
 
 test("an upload is sent once when its answer is lost, before the reply starts or halfway through the receipt", async () => {
-  for (const how of ["no answer", "cut off"]) {
+  for (const how of ["no answer", "cut off", "cut off while read"]) {
     start({ call: UPLOAD, how });
     assert.equal(await object(), "transport_failed_or_timed_out", how);
+    assert.equal(state.broken, how === "cut off" ? 1 : 0, how);
     assert.deepEqual([count(UPLOAD), state.stored.length, count(UPLOAD_URL), count(DOWNLOAD)], [1, 1, 1, 0], how);
   }
 });

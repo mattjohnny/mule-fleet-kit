@@ -46,8 +46,9 @@ export function checkSignal(signal: AbortSignal): void {
     fail(signal.reason?.name === "TimeoutError" ? "run_deadline_exceeded" : "cancelled");
 }
 
-/** Node 20 drops a timeout that only a combined signal refers to, and the limit
- * is never reached. A listener holds it. Call the result when the work ends. */
+/** On Node 20 a memory clean-up drops a timeout that only a combined signal
+ * refers to, so the limit is never reached. A listener holds it. Call the
+ * result when the work ends. */
 export function hold(timeout: AbortSignal): () => void {
   const listener = () => {};
   timeout.addEventListener("abort", listener);

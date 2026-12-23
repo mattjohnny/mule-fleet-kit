@@ -1583,10 +1583,22 @@ const MUTATIONS = [
     to: "    }",
   },
   {
+    name: "backup upload lets Node 20 drop a call's own limit once the reply begins",
+    file: "b2-backup.ts",
+    from: "      if (response.status === 200) {",
+    to: "      release();\n      if (response.status === 200) {",
+  },
+  {
     name: "backup upload lets Node 20 drop the whole copy's limit",
     file: "backup-archive.ts",
     from: "const release = hold(deadline);",
     to: "const release = () => {};",
+  },
+  {
+    name: "backup upload lets Node 20 drop the whole copy's limit once the copy begins",
+    file: "backup-archive.ts",
+    from: "return await sendArchive(",
+    to: "return sendArchive(",
   },
   {
     name: "backup upload keeps a finished copy's limit for the rest of the hour",
@@ -1617,6 +1629,18 @@ const MUTATIONS = [
     file: "b2-backup.ts",
     from: "      deadline.throwIfAborted();\n      if (!retryable)",
     to: "      if (!retryable)",
+  },
+  {
+    name: "backup upload tries a refused call again at once",
+    file: "b2-backup.ts",
+    from: "let pause = 1000 * 2 ** attempt;",
+    to: "let pause = 0;",
+  },
+  {
+    name: "backup upload ignores the wait Backblaze asked for",
+    file: "b2-backup.ts",
+    from: "if (after !== null) pause = Number(after) * 1000;",
+    to: "",
   },
   {
     name: "backup upload plans another try after its last one",

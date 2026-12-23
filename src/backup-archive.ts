@@ -118,7 +118,7 @@ export async function uploadBackupArchive(options: BackupArchiveOptions): Promis
 }
 
 async function sendArchive(
-  options: BackupArchiveOptions,
+  options: Omit<BackupArchiveOptions, "signal">,
   { config, maxBytes, heartbeat }: NonNullable<ReturnType<typeof settings>>,
   signal: AbortSignal
 ): Promise<BackupArchiveResult> {

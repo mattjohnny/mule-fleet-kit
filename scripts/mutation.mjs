@@ -1557,6 +1557,73 @@ const MUTATIONS = [
     from: "manifest_sha256: sha256",
     to: 'manifest_sha256: "0".repeat(64)',
   },
+  // --- 0.11.2: a Backblaze reply that stalls or is cut off ---
+  {
+    name: "backup upload reads a reply without the limit (lost on Node 22 after a memory clean-up)",
+    file: "b2-backup.ts",
+    from: "response.body.pipeThrough(new TransformStream(), { signal: deadline })",
+    to: "response.body",
+  },
+  {
+    name: "backup upload reads a reply through a stream that does not carry the limit",
+    file: "b2-backup.ts",
+    from: "new TransformStream(), { signal: deadline }",
+    to: "new TransformStream()",
+  },
+  {
+    name: "backup upload lets Node 20 drop a call's own limit",
+    file: "b2-backup.ts",
+    from: "const release = hold(timeout);",
+    to: "const release = () => {};",
+  },
+  {
+    name: "backup upload keeps every finished call's limit until it runs out",
+    file: "b2-backup.ts",
+    from: "    } finally {\n      release();\n    }",
+    to: "    }",
+  },
+  {
+    name: "backup upload lets Node 20 drop the whole copy's limit",
+    file: "backup-archive.ts",
+    from: "const release = hold(deadline);",
+    to: "const release = () => {};",
+  },
+  {
+    name: "backup upload keeps a finished copy's limit for the rest of the hour",
+    file: "backup-archive.ts",
+    from: "    release();",
+    to: "",
+  },
+  {
+    name: "backup upload gives up when a refusal it would try again is cut off",
+    file: "b2-backup.ts",
+    from: "if (!retryable || deferred) throw error;",
+    to: "throw error;",
+  },
+  {
+    name: "backup upload changes the error of a cut-off refusal it does not try again",
+    file: "b2-backup.ts",
+    from: "if (!retryable || deferred) throw error;",
+    to: "if (deferred) throw error;",
+  },
+  {
+    name: "backup upload changes the error of a cut-off refusal that asks for a long wait",
+    file: "b2-backup.ts",
+    from: "if (!retryable || deferred) throw error;",
+    to: "if (!retryable) throw error;",
+  },
+  {
+    name: "backup upload tries again although its limit ended while it threw the refusal away",
+    file: "b2-backup.ts",
+    from: "      deadline.throwIfAborted();\n      if (!retryable)",
+    to: "      if (!retryable)",
+  },
+  {
+    name: "backup upload plans another try after its last one",
+    file: "b2-backup.ts",
+    from: "attempt < 2 &&",
+    to: "attempt < 3 &&",
+  },
   // --- 0.10.0: public browser calendar ---
   {
     name: "the public calendar subpath is missing",
@@ -1884,7 +1951,7 @@ function suite(name) {
     "test/terminal-error.test.js", "test/calendar.test.js", "test/calendar-package.test.js",
     "test/audit-event.test.js", "test/audit-event-types.test.js",
     "test/notices.test.js", "test/backup-archive.test.js", "test/backup-schedule.test.js",
-    "test/http-security.test.js",
+    "test/backup-limits.test.js", "test/http-security.test.js",
   ]);
   let events;
   try {

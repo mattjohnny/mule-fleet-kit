@@ -111,9 +111,9 @@ type Transfer = {
 
 // Hold the deadline through the body. Stream downloads directly into the
 // hashes. Buffer only bounded metadata. Never read a provider's error text.
-// Until Node 24 a memory clean-up can cut fetch's own link between the deadline
-// and a body with redirect: "error", so the body is read through a stream that
-// carries the deadline itself (nodejs/undici#4627).
+// Before Node 24, when fetch refuses redirects, a memory clean-up can cut its
+// link between the deadline and the body. So the body is read through a stream
+// that carries the deadline itself (nodejs/undici#4627).
 async function request(
   target: (attempt: number) => Promise<{ url: string; init: RequestInit }>,
   { signal, size = 0, upload, onChunk }: Transfer

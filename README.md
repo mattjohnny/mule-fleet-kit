@@ -10,9 +10,13 @@ its routes, thresholds, roles, and responses.
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.11.1
+npm install github:mattjohnny/mule-fleet-kit#v0.11.2
 ```
 
+**v0.11.2** fixes two faults in the
+[off-site backup](#verified-off-site-backups) uploader: a Backblaze reply that
+stalls no longer outlives its time limits, and a refusal that arrives cut off
+is tried again like a whole one.
 **v0.11.1** fixes fractional instants and year limits in the
 [business calendar](#business-calendar) on both server and browser.
 **v0.11.0** adds the pure [HTTP security](#http-security) brick (`__Host-`
@@ -422,7 +426,10 @@ Every run gets a UTC timestamp and a random suffix. The kit uploads each
 object under `<prefix><runId>/`. It checks the SSE-B2 receipt and downloads
 that exact version by ID, matching the name, ID, length, SHA-1, SHA-256 and
 the stored SHA-256 metadata. An ambiguous write is never replayed. An explicit
-408, 429 or 503 on upload can be retried twice with a fresh upload URL. A
+408, 429 or 503 on upload can be retried twice with a fresh upload URL, even
+when that refusal arrives cut off. Each call has its own time limit and a whole
+archive has one hour. Those limits and the caller's `signal` also end a reply
+that starts and never finishes. A
 readable bucket policy must show at least 30 days of compliance retention.
 An explicit refusal to expose Object Lock is allowed for the restricted key.
 Verify the policy separately during setup and check the first live version.

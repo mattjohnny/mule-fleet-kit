@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.2 — 2026-12-23
+
+Two fixes to the off-site backup uploader (`uploadBackupArchive` and
+`createB2BackupClient`). No export, type, request or error code changes.
+
+- A reply that Backblaze starts and never finishes now ends at the call's own
+  limit, the copy's one-hour limit or the caller's stop. On Node 20 and 22 a
+  memory clean-up could cut all three off from the reply, so it ran on for
+  minutes and held up whatever waited for the backup. On Node 20 a call's own
+  limit could also be lost before the reply began.
+- A 429 or 503, or a 408 on an upload, is now tried again when the refusal
+  itself arrives cut off, with the same waits and number of tries as a whole
+  one. Before, it ended the copy with `transport_failed_or_timed_out`. An
+  upload whose answer was lost is still never sent twice.
+
 ## 0.11.1 — 2026-12-18
 
 - Fixed `businessDayOf` in the package root and `@mule/fleet-kit/calendar`.

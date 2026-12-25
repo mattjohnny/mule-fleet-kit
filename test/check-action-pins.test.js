@@ -369,4 +369,362 @@ describe("check-action-pins", () => {
     assert.equal(repoRun.status, 0, repoRun.stderr);
     assert.match(repoRun.stdout, /all \d+ action references and 0 service images are pinned\./);
   });
+
+  it("enforces --ignore-scripts on single-line workflow run: npm ci with any flag order", () => {
+    const passDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "      # - run: npm ci",
+        "      - name: Install default",
+        "        run: npm ci --ignore-scripts",
+        "      - name: Include dev before flag",
+        "        run: npm ci --include=dev --ignore-scripts",
+        "      - name: Omit dev after flag",
+        "        run: npm ci --ignore-scripts --omit=dev",
+        "      - name: Flag before subcommand and rebuild",
+        "        run: npm --ignore-scripts ci && npm rebuild better-sqlite3",
+        "      - name: Prefix flag before ci",
+        "        run: npm --prefix web ci --ignore-scripts=true",
+        "      - name: Non-ci npm commands and step name mentioning npm ci",
+        "        run: npm run ci && npm rebuild better-sqlite3 && echo \"npm ci\"",
+      ].join("\n"),
+    });
+    const pass = checkActionPins(passDir);
+    assert.equal(pass.ok, true, pass.messages.join("\n"));
+    assert.equal(pass.npmCiSeen, 5);
+    assert.deepEqual(pass.unsafeNpmCi, []);
+
+    const failDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "      - run: npm ci",
+        "      - run: npm ci --include=dev && npm rebuild better-sqlite3",
+        "      - run: npm ci --ignore-scripts && npm ci --omit=dev",
+        "      - run: echo ok || npm ci",
+        "      - run: echo ok; npm ci | cat",
+      ].join("\n"),
+    });
+    const fail = checkActionPins(failDir);
+    assert.equal(fail.ok, false);
+    assert.equal(fail.npmCiSeen, 6);
+    assert.equal(fail.unsafeNpmCi.length, 5);
+    const joined = fail.messages.join("\n");
+    assert.match(joined, /missing "--ignore-scripts"/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:5:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:6:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:7:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:8:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:9:/);
+  });
+
+  it("checks multiline block, plain, quoted, flow, and composite-action run: values", () => {
+    const passDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "      - name: Literal block with comment and continuation",
+        "        run: |",
+        "          # npm ci without flag in a shell comment",
+        "          # echo ok; npm ci",
+        "          echo '",
+        "          npm ci",
+        "          '",
+        "          npm ci \\",
+        "            --include=dev \\",
+        "            --ignore-scripts 2>&1",
+        "      - name: Folded block scalar",
+        "        run: >-",
+        "          npm ci",
+        "          --ignore-scripts",
+        "      - name: Multiline plain scalar",
+        "        run:",
+        "          npm ci",
+        "          --ignore-scripts",
+        "      - name: Quoted scalar",
+        '        run: "npm ci --ignore-scripts" # comment',
+        "      - { name: Flow step, run: 'npm ci --ignore-scripts' }",
+        "      - uses: ./local/action",
+        "        with:",
+        "          run: npm ci",
+      ].join("\n"),
+      ".github/actions/setup/action.yml": [
+        "name: Setup",
+        "runs:",
+        "  using: composite",
+        "  steps:",
+        "    - run: |",
+        "        npm ci --ignore-scripts",
+        "      shell: bash",
+      ].join("\n"),
+    });
+    const pass = checkActionPins(passDir);
+    assert.equal(pass.ok, true, pass.messages.join("\n"));
+    assert.equal(pass.npmCiSeen, 6);
+
+    const failDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "      - name: Literal block missing flag",
+        "        run: |",
+        "          echo start",
+        "          npm ci --include=dev",
+        "          npm ci",
+        "          --ignore-scripts",
+        "      - name: Folded block missing flag",
+        "        run: >-",
+        "          echo start &&",
+        "          npm ci --include=dev &&",
+        "          npm run build",
+        "      - name: Multiline plain missing flag",
+        "        run:",
+        "          npm ci",
+        "          --include=dev",
+        "      - name: Multiline double-quoted missing flag",
+        '        run: "npm ci',
+        '          --include=dev"',
+        '      - { name: Flow step bad, run: "npm ci" }',
+      ].join("\n"),
+      ".github/actions/setup/action.yaml": [
+        "runs:",
+        "  using: composite",
+        "  steps:",
+        "    - run: |",
+        "        npm ci --include=dev",
+      ].join("\n"),
+    });
+    const fail = checkActionPins(failDir);
+    assert.equal(fail.ok, false);
+    assert.equal(fail.npmCiSeen, 7);
+    assert.equal(fail.unsafeNpmCi.length, 7);
+    const joined = fail.messages.join("\n");
+    assert.match(joined, /\.github\/workflows\/ci\.yml:8:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:9:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:14:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:18:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:21:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:23:/);
+    assert.match(joined, /\.github\/actions\/setup\/action\.yaml:5:/);
+  });
+
+  it("rejects shell bypasses around npm ci while allowing legitimate non-commands", () => {
+    const failDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "      - run: npm ci # --ignore-scripts",
+        "      - run: |",
+        "          npm ci # --ignore-scripts",
+        "          npm \\",
+        "            ci",
+        "      - run: npm ci -- --ignore-scripts",
+        "      - run: npm ci --ignore-scripts=false",
+        "      - run: npm ci --ignore-scripts --no-ignore-scripts",
+        "      - run: npm ci --cache --ignore-scripts",
+        "      - run: npm ci > --ignore-scripts",
+        "      - run: npm clean-install",
+        "      - run: npm ic",
+        "      - run: NODE_ENV=test npm ci",
+        "      - run: env NODE_ENV=test npm ci",
+        "      - run: if npm ci; then echo ok; fi",
+        '      - run: sh -c "npm ci --include=dev"',
+        "      - run: echo $(npm ci)",
+        "      - run: (cd web && npm ci)",
+      ].join("\n"),
+    });
+    const fail = checkActionPins(failDir);
+    assert.equal(fail.ok, false);
+    assert.equal(fail.npmCiSeen, 16);
+    assert.equal(fail.unsafeNpmCi.length, 16);
+    const joined = fail.messages.join("\n");
+    for (const line of [5, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]) {
+      assert.match(joined, new RegExp(`\\.github/workflows/ci\\.yml:${line}:`));
+    }
+  });
+
+  it("enforces --ignore-scripts in root render.yaml command keys while skipping comments", () => {
+    const validWorkflow = [
+      "jobs:",
+      "  verify:",
+      "    steps:",
+      `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+    ].join("\n");
+
+    const passDir = makeRepo({
+      ".github/workflows/ci.yml": validWorkflow,
+      "render.yaml": [
+        "services:",
+        "  - type: web",
+        "    name: mule-example",
+        "    # makes plain `npm ci` prune devDependencies",
+        "    # buildCommand: npm ci",
+        "    buildCommand: npm ci --include=dev --ignore-scripts && npm rebuild better-sqlite3 && npm run verify",
+        "    startCommand: node dist/server.js",
+        "  - type: worker",
+        "    name: mule-workback",
+        "    buildCommand: >-",
+        "      node scripts/configure-github-https.mjs &&",
+        "      npm ci --include=dev --ignore-scripts &&",
+        "      npm run verify:build",
+        "    envVars:",
+        "      - key: DOC_NOTE",
+        '        value: "run npm ci locally"',
+      ].join("\n"),
+    });
+    const pass = checkActionPins(passDir);
+    assert.equal(pass.ok, true, pass.messages.join("\n"));
+    assert.equal(pass.npmCiSeen, 2);
+
+    const failDir = makeRepo({
+      ".github/workflows/ci.yml": validWorkflow,
+      "render.yaml": [
+        "services:",
+        "  - type: web",
+        "    name: mule-a",
+        "    buildCommand: npm ci --include=dev && npm run verify",
+        "    preDeployCommand: npm ci && npm run migrate",
+        "  - type: web",
+        "    name: mule-workback",
+        "    buildCommand: >-",
+        "      node scripts/configure-github-https.mjs &&",
+        "      npm ci --include=dev &&",
+        "      npm run verify:build",
+        "  - type: cron",
+        "    name: mule-cron",
+        "    startCommand: npm ci && node dist/job.js",
+        "  - type: web",
+        "    name: mule-docker",
+        "    dockerCommand: npm ci --omit=dev",
+        '  - { type: web, name: mule-flow, buildCommand: "npm ci --include=dev" }',
+        "  - type: web",
+        "    name: mule-comment-bypass",
+        "    buildCommand: npm ci # comment",
+        "      --ignore-scripts",
+      ].join("\n"),
+    });
+    const fail = checkActionPins(failDir);
+    assert.equal(fail.ok, false);
+    assert.equal(fail.npmCiSeen, 7);
+    assert.equal(fail.unsafeNpmCi.length, 7);
+    const joined = fail.messages.join("\n");
+    assert.match(joined, /render\.yaml:4:/);
+    assert.match(joined, /render\.yaml:5:/);
+    assert.match(joined, /render\.yaml:10:/);
+    assert.match(joined, /render\.yaml:14:/);
+    assert.match(joined, /render\.yaml:17:/);
+    assert.match(joined, /render\.yaml:18:/);
+    assert.match(joined, /render\.yaml:21:/);
+  });
+
+  it("enforces --ignore-scripts in root Dockerfile RUN instructions", () => {
+    const validWorkflow = [
+      "jobs:",
+      "  verify:",
+      "    steps:",
+      `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+    ].join("\n");
+
+    const passDir = makeRepo({
+      ".github/workflows/ci.yml": validWorkflow,
+      Dockerfile: [
+        "FROM node:22 AS build",
+        "# RUN npm ci",
+        'ENV NOTE="line 1 \\',
+        'RUN npm ci"',
+        "COPY <<EOF /tmp/readme.txt",
+        "RUN npm ci",
+        "EOF",
+        "RUN npm ci --include=dev --ignore-scripts",
+        "RUN npm ci \\",
+        "  # disable install scripts",
+        "  --omit=dev \\",
+        "  --ignore-scripts && \\",
+        "  npm cache clean --force",
+        "RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts",
+        "RUN <<EOF",
+        "# install",
+        "npm ci --ignore-scripts",
+        "EOF",
+        'RUN ["npm", "ci", "--omit=dev", "--ignore-scripts"]',
+        'RUN ["sh", "-c", "npm ci --ignore-scripts && npm rebuild better-sqlite3"]',
+      ].join("\n"),
+    });
+    const pass = checkActionPins(passDir);
+    assert.equal(pass.ok, true, pass.messages.join("\n"));
+    assert.equal(pass.npmCiSeen, 6);
+
+    const failDir = makeRepo({
+      ".github/workflows/ci.yml": validWorkflow,
+      Dockerfile: [
+        "FROM node:22 AS build",
+        "RUN npm ci --include=dev",
+        "RUN npm ci --omit=dev && npm cache clean --force",
+        "run npm ci",
+        "RUN npm ci \\",
+        "  # --ignore-scripts",
+        "  --include=dev",
+        "RUN echo setup && \\",
+        "  npm ci --include=dev && \\",
+        "  npm run build",
+        "RUN --mount=type=cache,target=/root/.npm npm ci --include=dev",
+        "RUN <<-EOF",
+        "\techo start",
+        "\tnpm ci --include=dev",
+        "\tEOF",
+        'RUN ["npm", "ci", "--omit=dev"]',
+        'RUN ["sh", "-c", "npm ci --include=dev"]',
+        "RUN [ -f package-lock.json ] && npm ci",
+        "RUN npm ci \\\\",
+        "--ignore-scripts",
+      ].join("\n"),
+    });
+    const fail = checkActionPins(failDir);
+    assert.equal(fail.ok, false);
+    assert.equal(fail.npmCiSeen, 11);
+    assert.equal(fail.unsafeNpmCi.length, 11);
+    const joined = fail.messages.join("\n");
+    for (const line of [2, 3, 4, 5, 9, 11, 14, 16, 17, 18, 19]) {
+      assert.match(joined, new RegExp(`Dockerfile:${line}:`));
+    }
+  });
+
+  it("exits 1 via CLI with file:line across workflow, render.yaml, and Dockerfile", () => {
+    const dir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "      - run: npm ci",
+      ].join("\n"),
+      "render.yaml": [
+        "services:",
+        "  - type: web",
+        "    buildCommand: npm ci --include=dev && npm run verify",
+      ].join("\n"),
+      Dockerfile: ["FROM node:22", "RUN npm ci --omit=dev"].join("\n"),
+    });
+    const run = spawnSync(process.execPath, [scriptPath], { cwd: dir, encoding: "utf8" });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /3 npm ci command\(s\) missing "--ignore-scripts"/);
+    assert.match(run.stderr, /\.github\/workflows\/ci\.yml:5: - run: npm ci/);
+    assert.match(run.stderr, /render\.yaml:3: buildCommand: npm ci --include=dev && npm run verify/);
+    assert.match(run.stderr, /Dockerfile:2: RUN npm ci --omit=dev/);
+
+    const repoResult = checkActionPins(repoRoot);
+    assert.equal(repoResult.ok, true, repoResult.messages.join("\n"));
+    assert.equal(repoResult.npmCiSeen, 2);
+  });
 });

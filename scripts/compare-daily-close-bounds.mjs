@@ -1,10 +1,16 @@
 // One-off parity check for 0.7.0 (fleet-kit-to-standard ticket 08): the kit's
-// businessDayBounds against Daily Close's torontoBusinessDayUtcBounds, the copy
-// the kit's function replaces. Not part of `npm run verify`: it needs a Daily
-// Close checkout. Run it from this repo after `npm run build`:
+// businessDayBounds against Daily Close's pre-delegation standalone
+// torontoBusinessDayUtcBounds (commit d8dad1d10a055800c99352fe379c65e0d2827b97,
+// before Daily Close delegated to @mule/fleet-kit; see
+// mule-fleet-docs/audits/history/cross-fleet/job71-business-day-limits-2026-12-20.md).
+// Not part of `npm run verify`: it needs GitHub CLI access to Daily Close. Run
+// from a clean checkout after `npm run build` (on Node 24):
 //
-//   node --experimental-strip-types scripts/compare-daily-close-bounds.mjs \
-//     /path/to/mule-daily-close/src/business-date.ts
+//   legacy=$(mktemp -d)
+//   gh api -H 'Accept: application/vnd.github.raw+json' \
+//     'repos/mattjohnny/mule-daily-close/contents/src/business-date.ts?ref=d8dad1d10a055800c99352fe379c65e0d2827b97' \
+//     > "$legacy/business-date.mts"
+//   node --experimental-strip-types scripts/compare-daily-close-bounds.mjs "$legacy/business-date.mts"
 //
 // It compares every day from 1883-01-01 (before Toronto adopted standard time)
 // to 2100-12-31, and every 97th day across the kit's whole 1000-01-01 to

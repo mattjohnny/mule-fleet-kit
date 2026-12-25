@@ -5,18 +5,24 @@
 // snake_case because that is what the fleet's log source already indexes.
 //
 // WHAT IS DELIBERATELY NOT LOGGED, and why — see also the log-hygiene rule in
-// mule-fleet-docs/standards.md:
+// mule-fleet-docs/standards.md (SEC-04):
 //
-//   the query string   `req.path`, never `req.originalUrl`. Query strings in this
-//                      fleet carry e-mail addresses (`?email=`), and a log line is
-//                      a far more copied artifact than a URL bar.
+//   caller paths       route patterns or fixed unrouted labels only, never the
+//                      raw URL path or query string. Paths and query strings
+//                      can carry e-mails, names, location keys, or capability
+//                      tokens, and a log line is copied far more widely than a
+//                      URL bar.
+//   caller request IDs inbound `X-Request-ID` is never adopted, echoed, logged,
+//                      or stored in audit events; every request gets a
+//                      server-issued ID.
 //   headers, cookies   no allow-list is worth the risk here; the session cookie
 //                      and the Portal's tokens both travel in them.
-//   the request body    same reason, plus it is where staff names and wages live.
+//   the request body   same reason, plus it is where staff names and wages live.
 //
-// `cf_ray` is the exception: it is Cloudflare's own opaque request id, holds no
-// personal data, and is the only way to line a log line up with Cloudflare's view
-// of the same request.
+// `cf_ray` is the one header exception: Cloudflare's opaque ray ID carries no
+// personal data and joins a log line to Cloudflare's view of the request, so it
+// is logged only when it is a single own header string shaped like a real
+// Cloudflare ray ID (`16 lowercase hex - 3..4 uppercase ASCII letters`).
 import crypto from "node:crypto";
 import { monitorEventLoopDelay, performance, } from "node:perf_hooks";
 const NS_PER_MS = 1_000_000;
@@ -25,9 +31,14 @@ const EVENT_LOOP_SAMPLE_MS = 60_000;
 const SLOW_REQUEST_MS = 1_000;
 /** Event-loop stall at least this long in a sample window → `warn`. */
 const EVENT_LOOP_STALL_MS = 500;
-function requestHeader(req, name) {
-    const value = req.get(name);
-    return value ? value.slice(0, 200) : undefined;
+/** Cloudflare ray ID: 16 lowercase hex characters, hyphen, 3–4 uppercase IATA/colo letters. */
+const CF_RAY = /^[0-9a-f]{16}-[A-Z]{3,4}$/;
+/** 1 to 200 visible ASCII characters (no whitespace, control chars, or non-ASCII). */
+const VISIBLE_ASCII_1_TO_200 = /^[\x21-\x7e]{1,200}$/;
+function validCfRay(req) {
+    const headers = req.headers;
+    const raw = headers && Object.hasOwn(headers, "cf-ray") ? headers["cf-ray"] : undefined;
+    return typeof raw === "string" && CF_RAY.test(raw) ? raw : undefined;
 }
 /** The deployed commit, short — the same value every app reports as `build` on /health. */
 export function buildSha() {
@@ -136,6 +147,8 @@ export function logEvent(level, event, fields = {}) {
  * can be joined to its `http_request` line.
  */
 export function requestId(res) {
+    if (typeof res !== "object" || res === null)
+        return undefined;
     const kept = retainedRequestId(res);
     if (kept !== undefined)
         return kept;
@@ -164,67 +177,439 @@ export function telemetryRequestId(res) {
  * events record it as their correlation ID, so it may not carry whitespace,
  * control characters or non-ASCII text into a log line or an export.
  */
-const WELL_FORMED_REQUEST_ID = /^[\x21-\x7e]{1,200}$/;
 export function isWellFormedRequestId(value) {
-    return typeof value === "string" && WELL_FORMED_REQUEST_ID.test(value);
+    return typeof value === "string" && VISIBLE_ASCII_1_TO_200.test(value);
 }
 /**
- * Ensure request-scoped middleware shares one response-local correlation id.
+ * Ensure request-scoped middleware shares one server-issued response-local
+ * correlation id (SEC-04).
  *
- * An inbound `X-Request-ID` is kept only when it is well formed; anything else
- * (a space, an accent, more than 200 characters) is replaced by a minted UUID,
- * so the log line, the response header and any audit event always carry the
- * same ID (Matt, "Keep valid", mule-workspace#880, 2026-11-28). Until 0.6.0 a
- * malformed header was kept, cut to 200 characters.
- *
- * An ID already on `res.locals.requestId` wins over the header, because a
- * server put it there (Period Report's `installTrustedRequestId` issues one, so
- * a caller cannot choose the ID its money writes are recorded under). It is
- * held to the same rule: a malformed pre-set ID is replaced by a minted UUID.
+ * An inbound `X-Request-ID` header is NEVER adopted, echoed, logged, or stored
+ * in an audit event. When server middleware registered before caller
+ * attribution and request telemetry has already set a well-formed
+ * `res.locals.requestId`, that server-issued ID is kept; otherwise a fresh
+ * `crypto.randomUUID()` is minted.
  *
  * The first ID chosen for a response is kept for that response. A second call
  * (caller attribution, then request telemetry, or telemetry installed twice)
  * returns it again, or throws if `res.locals.requestId` has since been changed
- * to a different ID, so a misordered trusted-ID middleware is caught rather
- * than overwritten.
+ * to a different ID, so a misordered middleware is caught rather than silently
+ * overwritten.
  */
-export function ensureRequestId(req, res) {
+export function ensureRequestId(_req, res) {
     const kept = retainedRequestIds.get(res);
     const preset = res.locals?.requestId;
     if (kept !== undefined && preset !== undefined && preset !== kept) {
-        // Something between two installs (a trusted-ID middleware registered after
-        // caller attribution) put a different ID on the response. Overwriting it
-        // would silently record events under the earlier, possibly caller-chosen,
-        // ID; refuse so the misordering is fixed.
+        // Something between two installs put a different ID on the response.
+        // Refuse so the misordering is caught instead of silently overwritten.
         throw new Error("res.locals.requestId was changed after the request ID was chosen; register the middleware that " +
             "sets it before installRenderCallerAttribution and installRequestTelemetry");
     }
-    const inbound = req.get("x-request-id");
     const id = kept !== undefined
         ? kept
         : preset !== undefined
             ? isWellFormedRequestId(preset) ? preset : crypto.randomUUID()
-            : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();
+            : crypto.randomUUID();
     retainedRequestIds.set(res, id);
     res.setHeader("X-Request-ID", id);
-    res.locals.requestId = id;
+    if (res.locals && typeof res.locals === "object") {
+        res.locals.requestId = id;
+    }
     return id;
+}
+const responseStates = new WeakMap();
+function getResponseState(res) {
+    let state = responseStates.get(res);
+    if (!state) {
+        state = { bases: [], ignoredRoutes: new Set() };
+        responseStates.set(res, state);
+    }
+    return state;
+}
+function readResponseState(res) {
+    return typeof res === "object" && res !== null ? responseStates.get(res) : undefined;
+}
+const UNROUTED_LABEL = "(unrouted)";
+const PARAM_SEGMENT = /^:[A-Za-z_][A-Za-z0-9_]*$/;
+const PATTERN_SYNTAX = /[:*{}(?+\\]/;
+const ASCII_ALNUM = /^[A-Za-z0-9]+$/;
+// RFC 9112 absolute-form HTTP/1.1 request-target prefix (`http://host/path`).
+const ABSOLUTE_URI_ORIGIN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*/;
+function normalizeStaticPattern(pattern, label, allowUnrouted) {
+    if (typeof pattern !== "string") {
+        throw new TypeError(`${label} must be a string`);
+    }
+    if (!VISIBLE_ASCII_1_TO_200.test(pattern)) {
+        throw new RangeError(`${label} must be 1 to 200 visible ASCII characters`);
+    }
+    if (pattern.includes("?") || pattern.includes("#")) {
+        throw new RangeError(`${label} must not contain a query string or fragment`);
+    }
+    if (allowUnrouted && pattern === UNROUTED_LABEL) {
+        return UNROUTED_LABEL;
+    }
+    if (!pattern.startsWith("/") || pattern.includes("//")) {
+        throw new RangeError(`${label} must start with "/" and contain no empty segments`);
+    }
+    return pattern.length > 1 && pattern.endsWith("/") ? pattern.slice(0, -1) : pattern;
+}
+function normalizePathSlashes(raw) {
+    if (raw.length <= 1)
+        return raw;
+    return raw.replace(/\/+$/, "") || "/";
+}
+function joinRoutePattern(bases, routePath) {
+    const activeBases = bases
+        .map((frame) => frame.pattern)
+        .filter((pattern) => pattern !== "/");
+    const normalizedRoute = normalizePathSlashes(routePath);
+    if (activeBases.length === 0) {
+        return normalizedRoute === "" ? "/" : normalizedRoute;
+    }
+    const prefix = activeBases.join("");
+    if (normalizedRoute === "" || normalizedRoute === "/") {
+        return prefix;
+    }
+    return normalizedRoute.startsWith("/")
+        ? `${prefix}${normalizedRoute}`
+        : `${prefix}/${normalizedRoute}`;
+}
+function formatRegExpRoute(bases) {
+    return joinRoutePattern(bases, "/(regexp)");
+}
+function rawRequestPath(req) {
+    const raw = req;
+    const candidate = typeof raw?.originalUrl === "string"
+        ? raw.originalUrl
+        : typeof raw?.url === "string"
+            ? raw.url
+            : typeof raw?.path === "string"
+                ? raw.path
+                : "";
+    const stripped = candidate.replace(ABSOLUTE_URI_ORIGIN, "");
+    const pathname = stripped.split(/[?#]/, 1)[0] ?? "";
+    if (pathname === "" && stripped !== candidate)
+        return "/";
+    return pathname;
+}
+function isBasePrefixOf(prefix, target) {
+    const cleanPrefix = prefix.replace(/\/+$/, "");
+    if (cleanPrefix.length === 0)
+        return true;
+    if (target.length < cleanPrefix.length)
+        return false;
+    if (target.slice(0, cleanPrefix.length).toLowerCase() !== cleanPrefix.toLowerCase()) {
+        return false;
+    }
+    return target.length === cleanPrefix.length || target[cleanPrefix.length] === "/";
+}
+function activeBasesForRequest(req, bases) {
+    if (bases.length === 0)
+        return bases;
+    const currentBase = typeof req?.baseUrl === "string"
+        ? req.baseUrl
+        : "";
+    if (currentBase === "")
+        return bases;
+    // When executing inside a mounted router (e.g. after an inner router error
+    // was recovered by an outer router's error middleware), drop any deeper
+    // frames whose rawBaseUrl is no longer a prefix of req.baseUrl.
+    return bases.filter((frame) => isBasePrefixOf(frame.rawBaseUrl, currentBase));
+}
+function relativeRawPath(req, bases) {
+    const full = rawRequestPath(req);
+    const rawBase = bases.length > 0
+        ? bases[bases.length - 1].rawBaseUrl
+        : typeof req?.baseUrl === "string"
+            ? req.baseUrl
+            : "";
+    const cleanBase = rawBase.replace(/\/+$/, "");
+    if (cleanBase.length > 0 && isBasePrefixOf(cleanBase, full)) {
+        return full.slice(cleanBase.length) || "/";
+    }
+    return full || "/";
+}
+function pathSegments(normalized) {
+    if (normalized === "" || normalized === "/")
+        return [];
+    return normalized.replace(/^\/+/, "").split("/");
+}
+function isSimpleParamPattern(pattern) {
+    if (!PATTERN_SYNTAX.test(pattern))
+        return false;
+    const segments = pathSegments(normalizePathSlashes(pattern));
+    return segments.every((seg) => !PATTERN_SYNTAX.test(seg) || PARAM_SEGMENT.test(seg));
+}
+function matchesSimpleParamPattern(pattern, relSegments) {
+    const patternSegments = pathSegments(normalizePathSlashes(pattern));
+    if (patternSegments.length !== relSegments.length)
+        return false;
+    for (let i = 0; i < patternSegments.length; i += 1) {
+        const pSeg = patternSegments[i];
+        const rSeg = relSegments[i];
+        if (PARAM_SEGMENT.test(pSeg)) {
+            if (rSeg.length === 0)
+                return false;
+        }
+        else if (pSeg.toLowerCase() !== rSeg.toLowerCase()) {
+            return false;
+        }
+    }
+    return true;
+}
+function dedupJoin(patterns) {
+    const seen = new Set();
+    const unique = [];
+    for (const item of patterns) {
+        if (!seen.has(item)) {
+            seen.add(item);
+            unique.push(item);
+        }
+    }
+    return unique.join("|");
+}
+function resolveArrayRoutePath(elements, bases, req, gatePattern) {
+    const stringElements = [];
+    let hasRegExp = false;
+    for (const el of elements) {
+        if (typeof el === "string")
+            stringElements.push(el);
+        else if (el instanceof RegExp)
+            hasRegExp = true;
+    }
+    if (stringElements.length === 0)
+        return undefined;
+    const relNorm = normalizePathSlashes(relativeRawPath(req, bases));
+    const relLower = relNorm.toLowerCase();
+    const relSegments = pathSegments(relNorm);
+    // Pass 1: exact case-insensitive match against a developer-authored literal element.
+    for (const el of stringElements) {
+        if (!PATTERN_SYNTAX.test(el)) {
+            const elNorm = normalizePathSlashes(el || "/");
+            if (elNorm.toLowerCase() === relLower) {
+                return joinRoutePattern(bases, el);
+            }
+        }
+    }
+    const complexStrings = stringElements.filter((el) => PATTERN_SYNTAX.test(el) && !isSimpleParamPattern(el));
+    // Pass 2: segment-by-segment match against simple `:param` patterns (no decoding).
+    // Only unambiguous when no complex/suffixed/RegExp element could have matched instead.
+    if (!hasRegExp && complexStrings.length === 0) {
+        const paramMatches = [];
+        for (const el of stringElements) {
+            if (isSimpleParamPattern(el) && matchesSimpleParamPattern(el, relSegments)) {
+                paramMatches.push(el);
+            }
+        }
+        if (paramMatches.length === 1) {
+            return joinRoutePattern(bases, paramMatches[0]);
+        }
+        if (paramMatches.length > 1) {
+            return dedupJoin(paramMatches.map((el) => joinRoutePattern(bases, el)));
+        }
+    }
+    // Pass 3: single remaining wildcard/complex string element (e.g. `["/api", "/api/*splat"]`),
+    // when no simple-param or RegExp elements compete with it.
+    const hasSimpleParam = stringElements.some(isSimpleParamPattern);
+    if (!hasRegExp && !hasSimpleParam && complexStrings.length === 1) {
+        return joinRoutePattern(bases, complexStrings[0]);
+    }
+    // If a RegExp element is present and no concrete string matched in Passes 1–3,
+    // allow an explicit `setRequestLogPattern` label to name the route cleanly.
+    if (hasRegExp && gatePattern !== undefined) {
+        return gatePattern;
+    }
+    // Pass 4: deterministic deduplicated "|" join of all formatted elements.
+    const formatted = [];
+    for (const el of elements) {
+        if (typeof el === "string")
+            formatted.push(joinRoutePattern(bases, el));
+        else if (el instanceof RegExp)
+            formatted.push(formatRegExpRoute(bases));
+    }
+    return dedupJoin(formatted);
+}
+function hasFileExtension(normalized) {
+    const slash = normalized.lastIndexOf("/");
+    const segment = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+    const dot = segment.lastIndexOf(".");
+    if (dot < 0)
+        return false;
+    const ext = segment.slice(dot + 1);
+    return ext.length >= 1 && ext.length <= 10 && ASCII_ALNUM.test(ext);
+}
+function unroutedLabel(req, state) {
+    const normalized = normalizePathSlashes(rawRequestPath(req));
+    const lower = normalized.toLowerCase();
+    const method = typeof req?.method === "string"
+        ? req.method.toUpperCase()
+        : "";
+    const isRead = method === "GET" || method === "HEAD";
+    const mode = state?.unroutedMode ?? "web";
+    if (isRead && state?.quietReadLiterals?.has(lower)) {
+        return state.quietReadLiterals.get(lower);
+    }
+    if (mode === "api") {
+        if (isRead && lower === "/health")
+            return "/health";
+        return UNROUTED_LABEL;
+    }
+    if (isRead && lower === "/api/health")
+        return "/api/health";
+    if (lower === "/api" || lower.startsWith("/api/"))
+        return "/api/(unrouted)";
+    if (lower === "/auth" || lower.startsWith("/auth/"))
+        return "/auth/(unrouted)";
+    if (isRead && lower === "/")
+        return "/";
+    if (isRead && lower === "/health")
+        return "/health";
+    if (isRead) {
+        if (lower.startsWith("/assets/") ||
+            lower.startsWith("/fonts/") ||
+            hasFileExtension(normalized)) {
+            return "/(asset)";
+        }
+        return "/(page)";
+    }
+    return UNROUTED_LABEL;
+}
+/**
+ * Wrap a mounted Express sub-router so its static mount pattern is recorded on
+ * entry, kept across sync/async error unwinds (for app-local error middleware
+ * and `installErrorTelemetry`), and popped on clean router exit (`next()`,
+ * `next("router")`, `next("route")`). Never emits raw `req.baseUrl`, so
+ * parameterized mounts like `/locations/:locationKey` and case-variant paths
+ * like `/API/health` never leak caller text.
+ *
+ * Mount directly at the `use()` site:
+ *
+ *   app.use("/api", requireAuth, recordRouterBase("/api", api));
+ *   api.use("/locations/:locationKey", requireLocation, recordRouterBase("/locations/:locationKey", scoped));
+ */
+export function recordRouterBase(mountPattern, router) {
+    const normalizedMount = normalizeStaticPattern(mountPattern, "recordRouterBase mountPattern", false);
+    if (typeof router !== "function") {
+        throw new TypeError("recordRouterBase router must be a function");
+    }
+    return (req, res, next) => {
+        const state = getResponseState(res);
+        const routeBefore = req.route;
+        const frame = {
+            rawBaseUrl: typeof req.baseUrl === "string" ? req.baseUrl : "",
+            pattern: normalizedMount,
+            routeBefore,
+        };
+        state.bases.push(frame);
+        let doneCalled = false;
+        const done = (err) => {
+            if (doneCalled)
+                return;
+            doneCalled = true;
+            if (!err || err === "router" || err === "route") {
+                const index = state.bases.lastIndexOf(frame);
+                if (index >= 0)
+                    state.bases.splice(index);
+                const routeAfter = req.route;
+                if (routeAfter !== undefined && routeAfter !== routeBefore) {
+                    state.ignoredRoutes.add(routeAfter);
+                }
+            }
+            if (!err)
+                next();
+            else
+                next(err);
+        };
+        const returned = router(req, res, done);
+        if (returned !== null &&
+            (typeof returned === "object" || typeof returned === "function") &&
+            typeof returned.then === "function") {
+            returned.then(undefined, (error) => {
+                if (!doneCalled) {
+                    doneCalled = true;
+                    next(error);
+                }
+            });
+        }
+    };
+}
+/**
+ * Mark a static route pattern for a pre-route gate (a middleware that answers
+ * before any route matches) or for a `RegExp` catch-all route handler. A later
+ * matched concrete Express route overrides a pre-route gate pattern.
+ */
+export function setRequestLogPattern(res, pattern) {
+    if (typeof res !== "object" || res === null) {
+        throw new TypeError("setRequestLogPattern requires a response object");
+    }
+    const normalized = normalizeStaticPattern(pattern, "setRequestLogPattern pattern", true);
+    getResponseState(res).gatePattern = normalized;
+}
+/**
+ * Compute the safe logged path for a request (SEC-04): never a raw caller path
+ * or query string, and never mutates `req.path`.
+ *
+ * Priority:
+ *   1. Matched concrete Express route (`string` or `Array` with strings),
+ *      prefixed with any active `recordRouterBase` mount patterns.
+ *   2. Explicit pattern marked via `setRequestLogPattern(res, pattern)`.
+ *   3. Matched `RegExp` route (`${base}/(regexp)` or `"/(regexp)"`).
+ *   4. Fixed unrouted label according to `unroutedMode` (`"web"` or `"api"`).
+ */
+export function loggedRequestPath(req, res) {
+    const state = readResponseState(res);
+    const allBases = activeBasesForRequest(req, state?.bases ?? []);
+    const route = req?.route;
+    const activeRoute = route !== undefined &&
+        route !== null &&
+        !(state?.ignoredRoutes.has(route) ?? false)
+        ? route
+        : undefined;
+    // If `activeRoute` was already matched BEFORE entering a child router (e.g.
+    // an outer `app.all("/api/*splat", mw)` calling `next()` into a wrapped
+    // router), never prefix it with frames pushed after it matched, and let a
+    // `setRequestLogPattern` set inside the child router take precedence.
+    let basesForRoute = allBases;
+    let routeMatchedBeforeChildRouter = false;
+    if (activeRoute !== undefined) {
+        const outerCutoff = allBases.findIndex((frame) => frame.routeBefore === activeRoute);
+        if (outerCutoff >= 0) {
+            basesForRoute = allBases.slice(0, outerCutoff);
+            routeMatchedBeforeChildRouter = true;
+        }
+    }
+    if (routeMatchedBeforeChildRouter && state?.gatePattern !== undefined) {
+        return state.gatePattern;
+    }
+    if (activeRoute !== undefined) {
+        const routePath = activeRoute.path;
+        if (typeof routePath === "string") {
+            return joinRoutePattern(basesForRoute, routePath);
+        }
+        if (Array.isArray(routePath)) {
+            const resolved = resolveArrayRoutePath(routePath, basesForRoute, req, state?.gatePattern);
+            if (resolved !== undefined)
+                return resolved;
+        }
+    }
+    if (state?.gatePattern !== undefined) {
+        return state.gatePattern;
+    }
+    if (activeRoute !== undefined) {
+        const routePath = activeRoute.path;
+        if (routePath instanceof RegExp ||
+            (Array.isArray(routePath) && routePath.some((el) => el instanceof RegExp))) {
+            return formatRegExpRoute(basesForRoute);
+        }
+    }
+    return unroutedLabel(req, state);
 }
 /**
  * Does this path segment look like a secret rather than a name?
  *
- * The header of this file reasons carefully about keeping the QUERY string out
- * of logs, and never considered that a secret might be in the path itself. It
- * can be: `mule-quarterly` routes reports at `/reports/<64-hex HMAC>`, which its
- * own docs call "keyed pseudonyms" — so every bookmark, refresh and direct link
- * wrote a capability token into the log source, where read access is a far wider
- * group than database access and the keys do not rotate.
- *
- * Redacting by shape rather than by configuration is deliberate: the app that
- * has this problem is the one least likely to remember to opt in.
- *
- * The tests are anchored, character-class only and length-bounded — no
- * backtracking, after what the error-site regex cost.
+ * Retained alongside `redactPath` for backward compatibility. Since v0.12.0,
+ * `http_request` and `unhandled_error` emit route patterns or fixed unrouted
+ * labels via `loggedRequestPath` rather than redacting raw caller paths.
  */
 const HEX_TOKEN = /^[A-Fa-f0-9]{16,}$/;
 const UUID = /^[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}$/;
@@ -252,7 +637,7 @@ function looksLikeSecret(segment) {
     }
     return hasUpper && hasDigit;
 }
-/** Replace secret-looking path segments with `:id`. */
+/** Replace secret-looking path segments with `:id`. Kept for backward compatibility. */
 export function redactPath(path) {
     if (!path || path.length > 2048)
         return path;
@@ -264,29 +649,47 @@ export function redactPath(path) {
         .join("/");
 }
 /**
- * One `http_request` line per response — finished OR aborted — and an
- * `X-Request-ID` header.
+ * One `http_request` line per response — finished OR aborted — with a
+ * server-issued `X-Request-ID`, route-pattern `path`, and validated `cf_ray`
+ * (SEC-04).
  *
  * Install this BEFORE the routes, and before the body parsers: Express runs
  * middleware in registration order, so a request rejected for an oversized
  * payload never reaches anything registered later, and that 413 is exactly the
  * one worth seeing.
  *
- * An inbound `X-Request-ID` is honoured so a chain of calls shares one id, but
- * only when it is 1 to 200 visible ASCII characters (`isWellFormedRequestId`);
- * otherwise a UUID is minted. A well-formed inbound id is still chosen by the
- * caller and proves nothing, and an audit event records it permanently: an app
- * that writes money should set a server-issued id on `res.locals.requestId`
- * before this middleware, which then keeps it.
- *
- * Logged paths are passed through `redactPath`, so a capability token sitting in
- * a path segment does not reach the log source.
+ * Inbound `X-Request-ID` is never adopted: a fresh UUID is minted unless
+ * server middleware registered before caller attribution and telemetry already
+ * put a well-formed ID on `res.locals.requestId`.
  */
 export function installRequestTelemetry(app, options = {}) {
-    const quiet = new Set(options.ignoreSuccessfulPaths ?? ["/health"]);
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        throw new TypeError("installRequestTelemetry options must be an object");
+    }
+    const unroutedMode = options.unroutedMode ?? "web";
+    if (unroutedMode !== "web" && unroutedMode !== "api") {
+        throw new RangeError('installRequestTelemetry unroutedMode must be "web" or "api"');
+    }
+    const rawQuiet = options.ignoreSuccessfulPaths ?? ["/health"];
+    if (!Array.isArray(rawQuiet)) {
+        throw new TypeError("installRequestTelemetry ignoreSuccessfulPaths must be an array of strings");
+    }
+    const quiet = new Set();
+    const quietReadLiterals = new Map();
+    for (const entry of rawQuiet) {
+        const normalized = normalizeStaticPattern(entry, "installRequestTelemetry ignoreSuccessfulPaths entry", false);
+        quiet.add(normalized);
+        if (!PATTERN_SYNTAX.test(normalized)) {
+            quietReadLiterals.set(normalized.toLowerCase(), normalized);
+        }
+    }
     app.use((req, res, next) => {
+        const state = getResponseState(res);
+        state.unroutedMode = unroutedMode;
+        state.quietReadLiterals = quietReadLiterals;
         const started = performance.now();
         const id = ensureRequestId(req, res);
+        const cfRay = validCfRay(req);
         telemetryResponses.add(res);
         // `finish` fires when a response completes; `close` fires when the socket
         // closes, completed or not. Listening only for `finish` meant a client that
@@ -301,15 +704,16 @@ export function installRequestTelemetry(app, options = {}) {
             settled = true;
             const aborted = !res.writableFinished;
             const durationMs = Number((performance.now() - started).toFixed(1));
-            if (!aborted && quiet.has(req.path) && res.statusCode < 400)
+            const loggedPath = loggedRequestPath(req, res);
+            if (!aborted && quiet.has(loggedPath) && res.statusCode < 400)
                 return;
             const slow = durationMs >= SLOW_REQUEST_MS;
             const level = aborted || slow || res.statusCode >= 500 ? "warn" : "info";
             logEvent(level, "http_request", {
                 request_id: id,
-                cf_ray: requestHeader(req, "cf-ray"),
+                ...(cfRay !== undefined ? { cf_ray: cfRay } : {}),
                 method: req.method,
-                path: redactPath(req.path),
+                path: loggedPath,
                 // On an abort the status is what we intended to send, not what arrived.
                 status: res.statusCode,
                 duration_ms: durationMs,

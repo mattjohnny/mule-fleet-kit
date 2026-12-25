@@ -19,7 +19,7 @@
 // this package exists to end.)
 
 import type { Express, NextFunction, Request, Response } from "express";
-import { logEvent, redactPath, requestId } from "./telemetry.js";
+import { logEvent, loggedRequestPath, requestId } from "./telemetry.js";
 
 const SAFE_ERROR_NAMES = new Set([
   "AbortError",
@@ -299,7 +299,7 @@ export function installErrorTelemetry(app: Express): void {
     logEvent(status >= 500 ? "error" : "warn", "unhandled_error", {
       request_id: requestId(res),
       method: req.method,
-      path: redactPath(req.path),
+      path: loggedRequestPath(req, res),
       status,
       headers_sent: res.headersSent,
       ...errorFields(error),

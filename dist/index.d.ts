@@ -1,4 +1,4 @@
-export { buildSha, installRequestTelemetry, isWellFormedRequestId, logEvent, redactPath, requestId, startRuntimeTelemetry, type LogLevel, } from "./telemetry.js";
+export { buildSha, installRequestTelemetry, isWellFormedRequestId, logEvent, loggedRequestPath, recordRouterBase, redactPath, requestId, setRequestLogPattern, startRuntimeTelemetry, type LogLevel, type RequestTelemetryOptions, type UnroutedPathMode, } from "./telemetry.js";
 export { errorFields, errorSite, installErrorTelemetry, installProcessErrorHandlers, safeErrorName, } from "./errors.js";
 export { installTerminalErrorHandler, type TerminalErrorHandlerOptions, } from "./terminal-error.js";
 export { pingHeartbeat, runTrackedJob, type TrackedJobOptions, } from "./jobs.js";

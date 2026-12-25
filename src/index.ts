@@ -56,10 +56,15 @@ export {
   installRequestTelemetry,
   isWellFormedRequestId,
   logEvent,
+  loggedRequestPath,
+  recordRouterBase,
   redactPath,
   requestId,
+  setRequestLogPattern,
   startRuntimeTelemetry,
   type LogLevel,
+  type RequestTelemetryOptions,
+  type UnroutedPathMode,
 } from "./telemetry.js";
 
 export {

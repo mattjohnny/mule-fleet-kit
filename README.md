@@ -10,9 +10,18 @@ its routes, thresholds, roles, and responses.
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.11.2
+npm install github:mattjohnny/mule-fleet-kit#v0.12.0
 ```
 
+**v0.12.0** builds SEC-04 request telemetry directly into the kit: every
+request gets a server-issued UUID (inbound `X-Request-ID` is never adopted,
+echoed, logged, or stored in audit events), `http_request` and `unhandled_error`
+log route patterns or fixed unrouted labels via
+[`loggedRequestPath`](#request-telemetry-sec-04) (with
+`recordRouterBase(mountPattern, router)` for mounted/nested sub-routers and
+`setRequestLogPattern(res, pattern)` for pre-route gates), and `cf_ray` is
+logged only when it is a single valid Cloudflare ray ID. Zero new runtime
+dependencies.
 **v0.11.2** fixes two faults in the
 [off-site backup](#verified-off-site-backups) uploader: a Backblaze reply that
 stalls no longer outlives its time limits, and a refusal that arrives cut off
@@ -278,6 +287,56 @@ installTerminalErrorHandler(app); // LAST — it answers the caller
 in an earlier handler never reaches a later one. `installErrorTelemetry` after
 your own error handler also sees nothing, for the same reason: whichever handler
 sends the response ends the chain.
+
+### Request telemetry (SEC-04)
+
+`installRequestTelemetry(app, options)` guarantees that external callers can
+never inject arbitrary request IDs, URL path segments, query strings, or forged
+`CF-Ray` values into structured logs or audit correlation IDs:
+
+- **Server-issued request IDs:** inbound `X-Request-ID` is never adopted. If
+  server middleware registered before caller attribution and request telemetry
+  sets a well-formed `res.locals.requestId`, that server ID is kept; otherwise
+  a fresh `crypto.randomUUID()` is minted per request.
+- **Validated `CF-Ray`:** `cf_ray` is emitted only when `req.headers["cf-ray"]`
+  is a single string matching `/^[0-9a-f]{16}-[A-Z]{3,4}$/`. Missing, malformed,
+  duplicate-joined, or array values are omitted without mutating `req.headers`.
+- **Route patterns, never raw caller paths:** `http_request` and
+  `unhandled_error` call `loggedRequestPath(req, res)` directly without
+  shadowing `req.path`. App-local error middleware (such as a SQLite conflict
+  handler) can import `loggedRequestPath(req, res)` directly. `redactPath` stays
+  exported for backward compatibility.
+- **Mounted & nested routers:** wrap mounted routers at the `use()` site with
+  `recordRouterBase(mountPattern, router)`:
+
+```ts
+app.use("/api", requireAuth, recordRouterBase("/api", api));
+api.use(
+  "/locations/:locationKey",
+  requireLocationAccess,
+  recordRouterBase("/locations/:locationKey", scopedLocation),
+);
+```
+
+  `recordRouterBase` records the static `mountPattern` (never raw `req.baseUrl`,
+  so `:locationKey` values and `/API` casing never leak), keeps nested bases
+  across sync/async error unwinds (including error handlers before
+  `installErrorTelemetry`), and pops the frame and ignores stale `req.route`
+  entries on clean router exits (`next()`, `next("router")`, `next("route")`).
+- **Pre-route gates & `RegExp` catch-alls:** call
+  `setRequestLogPattern(res, "/api/setup/:location")` from middleware that
+  answers before route matching (or inside a `RegExp` route handler). A later
+  matched concrete route overrides a pre-route gate pattern; an unlabelled
+  `RegExp` route logs `"/(regexp)"` (or `"${base}/(regexp)"`).
+- **Unrouted labels & `unroutedMode`:** default `"web"` emits `/`, `/health`,
+  `/api/health`, `/api/(unrouted)`, `/auth/(unrouted)`, `/(asset)` (`GET`/`HEAD`
+  under `/assets/`, `/fonts/`, or dot-extension), `/(page)` (other `GET`/`HEAD`),
+  or `(unrouted)`. API-only services (such as Mule Notify) pass
+  `installRequestTelemetry(app, { unroutedMode: "api" })` so unrouted requests
+  log `(unrouted)` consistently across `http_request` and `unhandled_error`
+  (preserving `/health` and configured literal `ignoreSuccessfulPaths` on
+  `GET`/`HEAD`). `ignoreSuccessfulPaths` (default `["/health"]`, trailing
+  slashes normalized) checks the resolved `loggedPath`.
 
 ### The terminal error handler
 
@@ -591,29 +650,24 @@ await inTransaction(pool, async (client) => {
   kit records figures, it never rounds or reformats them. There is no digit
   cap. The 64 KiB event limit bounds a decimal string's length.
 - **The correlation ID** is required. In a request, use
-  `auditCorrelationId(res)`. It is the request ID on the response's
-  `X-Request-ID` and on the `http_request` log line, so the event, the
-  response and the log join up. Telemetry keeps an ID only when it is 1 to
-  200 visible ASCII characters, and mints a UUID otherwise. An ID a server
-  set on `res.locals.requestId` before telemetry runs wins over the header,
-  under the same rule. Telemetry keeps the first ID it chooses for a response:
-  the log line, the header and `requestId(res)` keep it even if later
-  middleware replaces `res.locals`. `auditCorrelationId(res)` returns it and
-  refuses the write if `res.locals.requestId` has been changed to another ID
-  after telemetry ran. The ID must come from request telemetry itself: caller
-  attribution alone does not make it usable for an audit event. A route listed
-  in `ignoreSuccessfulPaths` can still record an audit event with no
+  `auditCorrelationId(res)`. It is the server-issued request ID on the
+  response's `X-Request-ID` and on the `http_request` log line, so the event,
+  the response and the log join up. Inbound `X-Request-ID` headers are never
+  adopted: telemetry mints a fresh UUID unless server middleware registered
+  before caller attribution and telemetry already set a well-formed
+  `res.locals.requestId` (1 to 200 visible ASCII characters). Telemetry keeps
+  the first ID it chooses for a response: the log line, the header and
+  `requestId(res)` keep it even if later middleware replaces `res.locals`.
+  `auditCorrelationId(res)` returns it and refuses the write if
+  `res.locals.requestId` has been changed to another ID after telemetry ran.
+  The ID must come from request telemetry itself: caller attribution alone does
+  not make it usable for an audit event. A route listed in
+  `ignoreSuccessfulPaths` can still record an audit event with no
   `http_request` line, so do not list money routes there. If middleware
-  registered between caller
-  attribution and telemetry sets a different ID, telemetry refuses the request
-  instead of overwriting it. Register any middleware that sets the ID before
-  `installRenderCallerAttribution` and `installRequestTelemetry`. Scheduled
-  work passes its own run ID.
-
-  > **A well-formed inbound `X-Request-ID` is still chosen by the caller**,
-  > and an audit event keeps it for as long as the figure. An app that
-  > writes money should set a server-issued ID first. Period Report's
-  > `installTrustedRequestId` does this (SEC-04).
+  registered between caller attribution and telemetry sets a different ID,
+  telemetry refuses the request instead of overwriting it. Register any server
+  middleware that sets the ID before `installRenderCallerAttribution` and
+  `installRequestTelemetry`. Scheduled work passes its own run ID.
 - **Read once, then checked.** The constructor copies its input's own,
   enumerable data properties once into null-prototype objects, then checks
   the copy. What is checked is exactly what is stored. A polluted
@@ -782,21 +836,13 @@ database. The convention started in `@mule/portal-auth`'s
 `safe-error.ts`; this is the fleet-wide version. If you need the message,
 reproduce it locally.
 
-**Query strings are never logged.** Lines carry `req.path`, never
-`req.originalUrl`. `?email=` is a real pattern in this fleet, and a log line gets
-copied far more than a URL bar does.
-
-**Secret-looking path segments are redacted to `:id`** — added after review found
-`mule-quarterly` writing its `/reports/<64-hex HMAC>` capability tokens straight
-into the log source. This is **best-effort by shape, not a guarantee.** It
-catches what the fleet actually emits — hex strings of 16+ chars, UUIDs, and long
-mixed-case-and-digit tokens — and deliberately leaves ordinary slugs, dates and
-short ids readable. It will **miss** an all-lowercase-and-digit token or a
-base64 token with `+`/`/`, because widening it far enough to catch those would
-start eating legitimate readable paths (a cost the "leaves readable paths alone"
-mutation guards against). If you add a route that puts an opaque token in the
-path, do not rely on this — keep the token out of the path, or add its shape to
-`looksLikeSecret`.
+**Raw caller paths, query strings, and inbound request IDs are never logged.**
+`http_request` and `unhandled_error` emit route patterns or fixed unrouted
+labels via `loggedRequestPath(req, res)` — never raw `req.path` or
+`req.originalUrl` — and every request receives a server-issued UUID rather than
+echoing an inbound `X-Request-ID`. `cf_ray` is logged only when it matches
+Cloudflare's `/^[0-9a-f]{16}-[A-Z]{3,4}$/` shape as a single header string.
+`redactPath` remains exported for backward compatibility.
 
 All three are covered by tests that assert the sensitive value is absent from the
 emitted JSON, each backed by a mutation, so a regression fails CI rather than
@@ -855,7 +901,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 306 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 336 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

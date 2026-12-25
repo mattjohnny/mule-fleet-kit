@@ -224,12 +224,12 @@ describe("secrets in the path", () => {
   // Unit-testing redactPath is not enough: the defect was that the emitted line
   // carried the raw path. Mutation testing caught the gap — removing the call
   // site left the unit tests green.
-  it("the emitted line carries a redacted path, not the token", async () => {
+  it("the emitted line carries the route pattern, not the token", async () => {
     const token = "a3f5c1e9b7d24680a3f5c1e9b7d24680a3f5c1e9b7d24680a3f5c1e9b7d24680";
     const { lines } = await record(() => request(`/reports/${token}`));
     const line = lines.find((l) => l.event === "http_request");
     assert.ok(line, "the request was logged");
-    assert.equal(line.path, "/reports/:id");
+    assert.equal(line.path, "/reports/:token");
     assert.ok(!JSON.stringify(line).includes(token), "the token must not appear anywhere");
   });
 });
@@ -244,10 +244,18 @@ describe("request ids", () => {
     assert.equal(line.request_id, header);
   });
 
-  it("honours an inbound id", async () => {
-    const { result } = await record(() =>
+  it("ignores an inbound X-Request-ID and mints a server-issued UUID instead", async () => {
+    const { lines, result } = await record(() =>
       request("/ok", { headers: { "X-Request-ID": "trace-9" } })
     );
-    assert.equal(result.headers["x-request-id"], "trace-9");
+    const header = result.headers["x-request-id"];
+    assert.match(
+      header ?? "",
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    );
+    assert.notEqual(header, "trace-9");
+    const line = lines.find((l) => l.event === "http_request");
+    assert.equal(line?.request_id, header);
+    assert.ok(!JSON.stringify(line).includes("trace-9"));
   });
 });

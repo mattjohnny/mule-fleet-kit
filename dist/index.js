@@ -50,7 +50,7 @@
 //   });
 //   const result = await notices.send({ audience, kind, text, idempotencyKey });
 //   if (!result.ok) ... // result.reason says why; nothing was thrown
-export { buildSha, installRequestTelemetry, isWellFormedRequestId, logEvent, redactPath, requestId, startRuntimeTelemetry, } from "./telemetry.js";
+export { buildSha, installRequestTelemetry, isWellFormedRequestId, logEvent, loggedRequestPath, recordRouterBase, redactPath, requestId, setRequestLogPattern, startRuntimeTelemetry, } from "./telemetry.js";
 export { errorFields, errorSite, installErrorTelemetry, installProcessErrorHandlers, safeErrorName, } from "./errors.js";
 export { installTerminalErrorHandler, } from "./terminal-error.js";
 export { pingHeartbeat, runTrackedJob, } from "./jobs.js";

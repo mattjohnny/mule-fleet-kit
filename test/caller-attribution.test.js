@@ -420,6 +420,46 @@ describe("installRenderCallerAttribution", () => {
     assert.equal(request.request_id, responseRequestId);
   });
 
+  it("ignores an inbound X-Request-ID on authorized probes and mints a server UUID shared with request telemetry", async () => {
+    const app = express();
+    installRenderCallerAttribution(app, { probeKey: TEST_PROBE_KEY });
+    installRequestTelemetry(app);
+    app.get("/plain", (_req, res) => res.sendStatus(204));
+
+    const infoLines = [];
+    let responseRequestId;
+    const realLog = console.log;
+    try {
+      console.log = (line) => infoLines.push(String(line));
+      await withServer(app, async (appOrigin) => {
+        const response = await fetch(`${appOrigin}/plain`, {
+          headers: {
+            "x-forwarded-for": "203.0.113.82, 198.51.100.20",
+            "x-rate-limit-probe": TEST_PROBE_KEY,
+            "x-request-id": "caller-forged-probe-id",
+          },
+        });
+        assert.equal(response.status, 204);
+        responseRequestId = response.headers.get("x-request-id");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    } finally {
+      console.log = realLog;
+    }
+
+    assert.match(
+      responseRequestId ?? "",
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    assert.notEqual(responseRequestId, "caller-forged-probe-id");
+    const lines = infoLines.map((line) => JSON.parse(line));
+    const probe = lines.find((line) => line.event === "caller_attribution_probe");
+    const request = lines.find((line) => line.event === "http_request");
+    assert.equal(probe?.request_id, responseRequestId);
+    assert.equal(request?.request_id, responseRequestId);
+    assert.ok(!infoLines.join("\n").includes("caller-forged-probe-id"));
+  });
+
   it("reveals no probe telemetry without exact authorization", async () => {
     const infoLines = [];
     const realLog = console.log;

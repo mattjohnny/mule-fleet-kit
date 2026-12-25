@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.12.0 — 2026-12-25
+
+A minor release building SEC-04 request telemetry directly into `@mule/fleet-kit`
+(fleet job #66, ticket #1596) so all app-local request-telemetry and
+server-request-ID shims across the fleet can be retired. Zero new runtime
+dependencies.
+
+- **Server-issued request IDs by default (breaking change from v0.6.0
+  "Keep valid"):** `ensureRequestId` never reads or adopts an inbound
+  `X-Request-ID` header. When server middleware registered before caller
+  attribution and request telemetry has not already set a well-formed
+  `res.locals.requestId`, a fresh `crypto.randomUUID()` is always minted and
+  shared across `X-Request-ID`, `http_request`, `unhandled_error`,
+  `caller_attribution_probe`, `requestId(res)`, and `auditCorrelationId(res)`.
+  Pre-set server `res.locals.requestId` preservation and post-selection
+  tamper-detection throws are unchanged.
+- **Validated `CF-Ray`:** `http_request` emits `cf_ray` only when
+  `req.headers["cf-ray"]` is a single string matching
+  `/^[0-9a-f]{16}-[A-Z]{3,4}$/`. Missing, malformed, uppercase-hex,
+  duplicate-joined, and array values are omitted (`cf_ray` key absent) without
+  mutating `req.headers`.
+- **Route-pattern logging (no raw caller paths) in `http_request` and
+  `unhandled_error`:**
+  - Exported `loggedRequestPath(req, res)` (computed directly with zero
+    `Object.defineProperty` shadowing of `req.path`) for `installRequestTelemetry`,
+    `installErrorTelemetry`, and app-local error middleware (such as Weekly
+    Meeting's `sqlite-conflict.ts`). Kept `redactPath` exported for backward
+    compatibility.
+  - Exported `recordRouterBase(mountPattern, router)` for mounted and nested
+    sub-routers. Requires a validated static `mountPattern` (never emits raw
+    `req.baseUrl`, avoiding `:param` PII leaks and `/API` case bypasses),
+    preserves `mergeParams: true` in Express 4 & 5, retains nested bases across
+    sync/async error unwinds (including error handlers before
+    `installErrorTelemetry`), and pops the frame while ignoring stale
+    `req.route` entries on clean router exits (`next()`, `next("router")` with
+    `err === null`, `next("route")`).
+  - Exported `setRequestLogPattern(res, pattern)` for pre-route gates and
+    `RegExp` catch-all handlers (concrete matched routes take precedence over
+    pre-route gate marks; unlabelled `RegExp` routes log `"/(regexp)"` or
+    `"${base}/(regexp)"`).
+  - Added router-relative and segment-by-segment `:param` matching for array
+    `route.path` routes (handling mounted static arrays, parameterized arrays
+    with percent-encoded params, literal+wildcard arrays, and deterministic
+    `"|"` fallback).
+  - Exported `RequestTelemetryOptions` and `UnroutedPathMode` (`"web"` default
+    or `"api"` for API-only services such as Mule Notify), propagated per
+    response so `http_request` and `unhandled_error` always agree. Normalized
+    trailing slashes in `ignoreSuccessfulPaths` and matched quiet paths against
+    the resolved route pattern so `/health`, `/HEALTH`, and mounted
+    `/api/health` stay quiet on `< 400` and log on failures and aborts.
+- **Small follow-up (job #71):** Updated the reproduction comment in
+  `scripts/compare-daily-close-bounds.mjs` to fetch the pre-delegation Daily
+  Close commit `d8dad1d10a055800c99352fe379c65e0d2827b97`.
+- **Verification & CI:** Added real-HTTP/socket tests and published `.d.ts`
+  declaration checks in `test/request-telemetry.test.js`, updated v0.6.0
+  inbound-ID tests, verified Express 4 compatibility, added 30 new SEC-04
+  mutation cases in `scripts/mutation.mjs` (336 in all), and raised the `verify`
+  CI job timeout from 110 to 130 minutes.
+
 ## 0.11.2 — 2026-12-23
 
 Two fixes to the off-site backup uploader (`uploadBackupArchive` and

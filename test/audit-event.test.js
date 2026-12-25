@@ -572,7 +572,7 @@ async function changeOverRealRequest(sentRequestId) {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-describe("request IDs over a real request (Matt: keep valid)", () => {
+describe("request IDs over a real request (SEC-04: server-issued UUIDs)", () => {
   it("joins the recorded event to the response header and the request's one log line", async () => {
     const { header, recorded, logged } = await changeOverRealRequest(undefined);
     assert.match(header ?? "", UUID);
@@ -581,9 +581,10 @@ describe("request IDs over a real request (Matt: keep valid)", () => {
     assert.equal(logged[0].request_id, header);
   });
 
-  it("keeps a well-formed inbound X-Request-ID", async () => {
+  it("never adopts even a well-formed inbound X-Request-ID", async () => {
     const { header, recorded, logged } = await changeOverRealRequest("upstream-7f3a:batch_17");
-    assert.equal(header, "upstream-7f3a:batch_17");
+    assert.match(header ?? "", UUID);
+    assert.notEqual(header, "upstream-7f3a:batch_17");
     assert.equal(recorded?.correlationId, header);
     assert.equal(logged[0]?.request_id, header);
   });
@@ -878,35 +879,38 @@ describe("one request ID per response (round 4)", () => {
     return { header, recorded, refusal, kitId, logged: logged[0].request_id };
   }
 
-  it("agrees in the normal order", async () => {
+  it("agrees in the normal order and ignores inbound X-Request-ID", async () => {
     const { header, recorded, refusal, logged } = await run({ sent: "upstream-1" });
     assert.equal(refusal, undefined);
-    assert.equal(header, "upstream-1");
+    assert.match(header ?? "", UUID);
+    assert.notEqual(header, "upstream-1");
     assert.equal(logged, header);
     assert.equal(recorded?.correlationId, header);
   });
 
   it("agrees when later middleware replaces res.locals", async () => {
     const { header, recorded, refusal, kitId, logged } = await run({
-      sent: "upstream-2",
+      before: [(_req, res, next) => { res.locals.requestId = "srv-upstream-2"; next(); }],
+      sent: "caller-upstream-2",
       after: [(_req, res, next) => { res.locals = {}; next(); }],
     });
     assert.equal(refusal, undefined, refusal?.message);
-    assert.equal(kitId, "upstream-2", "requestId(res) keeps the telemetry ID too");
-    assert.equal(header, "upstream-2");
+    assert.equal(kitId, "srv-upstream-2", "requestId(res) keeps the telemetry ID too");
+    assert.equal(header, "srv-upstream-2");
     assert.equal(logged, header);
     assert.equal(recorded?.correlationId, header);
   });
 
   it("refuses the write when later middleware replaces res.locals with another ID", async () => {
     const { header, recorded, refusal, logged } = await run({
-      sent: "upstream-3",
+      before: [(_req, res, next) => { res.locals.requestId = "srv-upstream-3"; next(); }],
+      sent: "caller-upstream-3",
       after: [(_req, res, next) => { res.locals = { requestId: "replaced-id" }; next(); }],
     });
     assert.equal(recorded, undefined);
     assert.ok(refusal instanceof RangeError);
     assert.match(refusal.message, /after request telemetry/);
-    assert.equal(header, "upstream-3");
+    assert.equal(header, "srv-upstream-3");
     assert.equal(logged, header);
   });
 
@@ -922,7 +926,8 @@ describe("one request ID per response (round 4)", () => {
 
   it("refuses the write when later middleware puts a getter on the ID", async () => {
     const { header, recorded, refusal, logged } = await run({
-      sent: "upstream-4",
+      before: [(_req, res, next) => { res.locals.requestId = "srv-upstream-4"; next(); }],
+      sent: "caller-upstream-4",
       after: [(_req, res, next) => {
         Object.defineProperty(res.locals, "requestId", { configurable: true, get: () => "getter-id" });
         next();
@@ -930,7 +935,7 @@ describe("one request ID per response (round 4)", () => {
     });
     assert.equal(recorded, undefined);
     assert.match(refusal?.message ?? "", /after request telemetry/);
-    assert.equal(header, "upstream-4");
+    assert.equal(header, "srv-upstream-4");
     assert.equal(logged, header);
   });
 

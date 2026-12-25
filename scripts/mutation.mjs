@@ -188,14 +188,14 @@ const MUTATIONS = [
   {
     name: "successful health checks are logged again (the 98% noise)",
     file: "telemetry.ts",
-    from: "      if (!aborted && quiet.has(req.path) && res.statusCode < 400) return;",
+    from: "      if (!aborted && quiet.has(loggedPath) && res.statusCode < 400) return;",
     to: "      if (false) return;",
   },
   {
     name: "a failing health check is silently dropped",
     file: "telemetry.ts",
-    from: "      if (!aborted && quiet.has(req.path) && res.statusCode < 400) return;",
-    to: "      if (quiet.has(req.path)) return;",
+    from: "      if (!aborted && quiet.has(loggedPath) && res.statusCode < 400) return;",
+    to: "      if (quiet.has(loggedPath)) return;",
   },
   {
     name: "aborted requests are not logged",
@@ -216,10 +216,10 @@ const MUTATIONS = [
     to: "",
   },
   {
-    name: "an inbound request id is ignored",
+    name: "telemetry adopts a well-formed inbound X-Request-ID instead of minting a server UUID",
     file: "telemetry.ts",
-    from: "        : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();",
-    to: "        : crypto.randomUUID();",
+    from: "        : crypto.randomUUID();",
+    to: '        : isWellFormedRequestId(_req.get("x-request-id")) ? _req.get("x-request-id")! : crypto.randomUUID();',
   },
   {
     name: "request telemetry replaces an earlier probe correlation id",
@@ -244,9 +244,9 @@ const MUTATIONS = [
     },
   },
   {
-    name: "path secrets are no longer redacted (capability tokens in logs)",
+    name: "http_request logs the raw caller path instead of the route pattern",
     file: "telemetry.ts",
-    from: "        path: redactPath(req.path),",
+    from: "        path: loggedPath,",
     to: "        path: req.path,",
   },
   {
@@ -935,10 +935,10 @@ const MUTATIONS = [
     to: "  if (raw === undefined || raw === null) return \"\";",
   },
   {
-    name: "telemetry keeps a malformed inbound X-Request-ID",
+    name: "telemetry adopts any inbound X-Request-ID header",
     file: "telemetry.ts",
-    from: "        : isWellFormedRequestId(inbound) ? inbound : crypto.randomUUID();",
-    to: "        : inbound ? inbound : crypto.randomUUID();",
+    from: "        : crypto.randomUUID();",
+    to: '        : (_req.get("x-request-id") || crypto.randomUUID());',
   },
   {
     name: "telemetry reuses a malformed pre-set request ID",
@@ -1905,6 +1905,191 @@ const MUTATIONS = [
     from: "day > LAST_BUSINESS_DAY",
     to: "torontoDate > LAST_BUSINESS_DAY",
   },
+  // --- 0.12.0: SEC-04 request telemetry (ticket #1596) ---
+  {
+    name: "SEC-04 http_request falls back to redactPath(req.path) instead of loggedRequestPath",
+    file: "telemetry.ts",
+    from: "        path: loggedPath,",
+    to: "        path: redactPath(req.path),",
+  },
+  {
+    name: "SEC-04 unhandled_error logs raw req.path instead of loggedRequestPath",
+    file: "errors.ts",
+    from: "      path: loggedRequestPath(req, res),",
+    to: "      path: req.path,",
+  },
+  {
+    name: "SEC-04 unhandled_error falls back to redactPath(req.path) instead of loggedRequestPath",
+    file: "errors.ts",
+    from: "      path: loggedRequestPath(req, res),",
+    to: "      path: redactPath(req.path),",
+    extra: {
+      from: 'import { logEvent, loggedRequestPath, requestId } from "./telemetry.js";',
+      to: 'import { logEvent, loggedRequestPath, redactPath, requestId } from "./telemetry.js";',
+    },
+  },
+  {
+    name: "SEC-04 CF-Ray logs malformed string values without shape validation",
+    file: "telemetry.ts",
+    from: '  return typeof raw === "string" && CF_RAY.test(raw) ? raw : undefined;',
+    to: '  return typeof raw === "string" ? raw : undefined;',
+  },
+  {
+    name: "SEC-04 CF-Ray accepts uppercase hex digits",
+    file: "telemetry.ts",
+    from: "const CF_RAY = /^[0-9a-f]{16}-[A-Z]{3,4}$/;",
+    to: "const CF_RAY = /^[0-9a-fA-F]{16}-[A-Z]{3,4}$/;",
+  },
+  {
+    name: "SEC-04 CF-Ray accepts multi-header array values",
+    file: "telemetry.ts",
+    from: '  return typeof raw === "string" && CF_RAY.test(raw) ? raw : undefined;',
+    to: '  return (Array.isArray(raw) ? raw[0] : typeof raw === "string" && CF_RAY.test(raw) ? raw : undefined);',
+  },
+  {
+    name: "SEC-04 CF-Ray reads inherited Object.prototype['cf-ray']",
+    file: "telemetry.ts",
+    from: '    headers && Object.hasOwn(headers, "cf-ray") ? headers["cf-ray"] : undefined;',
+    to: '    headers ? headers["cf-ray"] : undefined;',
+  },
+  {
+    name: "SEC-04 recordRouterBase logs raw req.baseUrl instead of static mountPattern",
+    file: "telemetry.ts",
+    from: "      pattern: normalizedMount,",
+    to: '      pattern: typeof req.baseUrl === "string" && req.baseUrl ? req.baseUrl : normalizedMount,',
+  },
+  {
+    name: "SEC-04 recordRouterBase fails to pop on next('router') (err === null) or falsy next()",
+    file: "telemetry.ts",
+    from: '      if (!err || err === "router" || err === "route") {',
+    to: '      if (err === undefined || err === "router" || err === "route") {',
+  },
+  {
+    name: "SEC-04 recordRouterBase orphans nested child frames on parent clean exit",
+    file: "telemetry.ts",
+    from: "        if (index >= 0) state.bases.splice(index);",
+    to: "        if (index >= 0) state.bases.splice(index, 1);",
+  },
+  {
+    name: "SEC-04 recordRouterBase keeps stale req.route after clean router exit",
+    file: "telemetry.ts",
+    from: "        if (routeAfter !== undefined && routeAfter !== routeBefore) {\n          state.ignoredRoutes.add(routeAfter);\n        }",
+    to: "        void routeAfter; void routeBefore;",
+  },
+  {
+    name: "SEC-04 recordRouterBase pops router base even on error unwind",
+    file: "telemetry.ts",
+    from: '      if (!err || err === "router" || err === "route") {',
+    to: "      if (true) {",
+  },
+  {
+    name: "SEC-04 recordRouterBase drops root-mount '/' identity normalization",
+    file: "telemetry.ts",
+    from: '    .filter((pattern) => pattern !== "/");\n  const normalizedRoute',
+    to: '    .filter(() => true);\n  const normalizedRoute',
+  },
+  {
+    name: "SEC-04 joinRoutePattern omits slash before mounted wildcard",
+    file: "telemetry.ts",
+    from: "    : `${prefix}/${normalizedRoute}`;",
+    to: "    : `${prefix}${normalizedRoute}`;",
+  },
+  {
+    name: "SEC-04 setRequestLogPattern is ignored by loggedRequestPath",
+    file: "telemetry.ts",
+    from: "  if (state?.gatePattern !== undefined) {\n    return state.gatePattern;\n  }",
+    to: "",
+  },
+  {
+    name: "SEC-04 setRequestLogPattern overrides a matched concrete route",
+    file: "telemetry.ts",
+    from: '  if (activeRoute !== undefined) {\n    const routePath = activeRoute.path;\n    if (typeof routePath === "string") {',
+    to: '  if (state?.gatePattern !== undefined) return state.gatePattern;\n  if (activeRoute !== undefined) {\n    const routePath = activeRoute.path;\n    if (typeof routePath === "string") {',
+  },
+  {
+    name: "SEC-04 outer route before recordRouterBase gets double-prefixed by child base",
+    file: "telemetry.ts",
+    from: "    const outerCutoff = allBases.findIndex((frame) => frame.routeBefore === activeRoute);",
+    to: "    const outerCutoff = -1;",
+  },
+  {
+    name: "SEC-04 rawRequestPath ignores RFC 9112 absolute-form HTTP/1.1 URI origin",
+    file: "telemetry.ts",
+    from: '  const stripped = candidate.replace(ABSOLUTE_URI_ORIGIN, "");',
+    to: "  const stripped = candidate;",
+  },
+  {
+    name: "SEC-04 resolveArrayRoutePath skips stripping router rawBaseUrl",
+    file: "telemetry.ts",
+    from: "  const relNorm = normalizePathSlashes(relativeRawPath(req, bases));",
+    to: '  const relNorm = normalizePathSlashes(rawRequestPath(req) || "/");',
+  },
+  {
+    name: "SEC-04 resolveArrayRoutePath skips simple :param segment matching",
+    file: "telemetry.ts",
+    from: "    if (paramMatches.length === 1) {\n      return joinRoutePattern(bases, paramMatches[0]!);\n    }",
+    to: "",
+  },
+  {
+    name: "SEC-04 resolveArrayRoutePath mislabels mixed complex+simple array routes",
+    file: "telemetry.ts",
+    from: "  if (!hasRegExp && complexStrings.length === 0) {",
+    to: "  if (true) {",
+  },
+  {
+    name: "SEC-04 RegExp route logs raw caller path instead of /(regexp)",
+    file: "telemetry.ts",
+    from: "      return formatRegExpRoute(basesForRoute);",
+    to: "      return rawRequestPath(req);",
+  },
+  {
+    name: "SEC-04 installRequestTelemetry drops unroutedMode per response (unhandled_error disagrees in api mode)",
+    file: "telemetry.ts",
+    from: "    state.unroutedMode = unroutedMode;",
+    to: "",
+  },
+  {
+    name: "SEC-04 unroutedLabel drops case-insensitive /api prefix check",
+    file: "telemetry.ts",
+    from: '  if (lower === "/api" || lower.startsWith("/api/")) return "/api/(unrouted)";',
+    to: '  if (normalized === "/api" || normalized.startsWith("/api/")) return "/api/(unrouted)";',
+  },
+  {
+    name: "SEC-04 unroutedLabel classifies non-GET/HEAD dot paths as /(asset)",
+    file: "telemetry.ts",
+    from: '  if (isRead) {\n    if (\n      lower.startsWith("/assets/") ||',
+    to: '  if (true) {\n    if (\n      lower.startsWith("/assets/") ||',
+  },
+  {
+    name: "SEC-04 unroutedLabel ignores HEAD method on read paths",
+    file: "telemetry.ts",
+    from: '  const isRead = method === "GET" || method === "HEAD";',
+    to: '  const isRead = method === "GET";',
+  },
+  {
+    name: "SEC-04 aborted request on a quiet path is silently dropped",
+    file: "telemetry.ts",
+    from: "      if (!aborted && quiet.has(loggedPath) && res.statusCode < 400) return;",
+    to: "      if (quiet.has(loggedPath) && res.statusCode < 400) return;",
+  },
+  {
+    name: "SEC-04 installRequestTelemetry accepts an unknown unroutedMode",
+    file: "telemetry.ts",
+    from: '  if (unroutedMode !== "web" && unroutedMode !== "api") {',
+    to: "  if (false) {",
+  },
+  {
+    name: "SEC-04 normalizeStaticPattern accepts query strings or fragments",
+    file: "telemetry.ts",
+    from: '  if (pattern.includes("?") || pattern.includes("#")) {',
+    to: "  if (false) {",
+  },
+  {
+    name: "SEC-04 ignoreSuccessfulPaths skips trailing-slash normalization",
+    file: "telemetry.ts",
+    from: '    const normalized = normalizeStaticPattern(\n      entry,\n      "installRequestTelemetry ignoreSuccessfulPaths entry",\n      false,\n    );',
+    to: "    const normalized = entry as string;",
+  },
 ];
 
 // Keep evidence outside the package, and never overwrite an earlier campaign.
@@ -1983,7 +2168,7 @@ function suite(name) {
     "test/terminal-error.test.js", "test/calendar.test.js", "test/calendar-package.test.js",
     "test/audit-event.test.js", "test/audit-event-types.test.js",
     "test/notices.test.js", "test/backup-archive.test.js", "test/backup-schedule.test.js",
-    "test/backup-limits.test.js", "test/http-security.test.js",
+    "test/backup-limits.test.js", "test/http-security.test.js", "test/request-telemetry.test.js",
   ]);
   let events;
   try {

@@ -1,5 +1,6 @@
-import type { Express, Request, Response } from "express";
+import type { Express, Request, RequestHandler, Response } from "express";
 export type LogLevel = "info" | "warn" | "error";
+export type UnroutedPathMode = "web" | "api";
 /** The deployed commit, short — the same value every app reports as `build` on /health. */
 export declare function buildSha(): string;
 /**
@@ -29,66 +30,93 @@ export declare function requestId(res: Response): string | undefined;
 export declare function retainedRequestId(res: unknown): string | undefined;
 /** The ID request telemetry itself chose or confirmed for this response, if it has run. */
 export declare function telemetryRequestId(res: unknown): string | undefined;
+/**
+ * A request ID the fleet accepts: 1 to 200 visible ASCII characters. Audit
+ * events record it as their correlation ID, so it may not carry whitespace,
+ * control characters or non-ASCII text into a log line or an export.
+ */
 export declare function isWellFormedRequestId(value: unknown): value is string;
 /**
- * Ensure request-scoped middleware shares one response-local correlation id.
+ * Ensure request-scoped middleware shares one server-issued response-local
+ * correlation id (SEC-04).
  *
- * An inbound `X-Request-ID` is kept only when it is well formed; anything else
- * (a space, an accent, more than 200 characters) is replaced by a minted UUID,
- * so the log line, the response header and any audit event always carry the
- * same ID (Matt, "Keep valid", mule-workspace#880, 2026-11-28). Until 0.6.0 a
- * malformed header was kept, cut to 200 characters.
- *
- * An ID already on `res.locals.requestId` wins over the header, because a
- * server put it there (Period Report's `installTrustedRequestId` issues one, so
- * a caller cannot choose the ID its money writes are recorded under). It is
- * held to the same rule: a malformed pre-set ID is replaced by a minted UUID.
+ * An inbound `X-Request-ID` header is NEVER adopted, echoed, logged, or stored
+ * in an audit event. When server middleware registered before caller
+ * attribution and request telemetry has already set a well-formed
+ * `res.locals.requestId`, that server-issued ID is kept; otherwise a fresh
+ * `crypto.randomUUID()` is minted.
  *
  * The first ID chosen for a response is kept for that response. A second call
  * (caller attribution, then request telemetry, or telemetry installed twice)
  * returns it again, or throws if `res.locals.requestId` has since been changed
- * to a different ID, so a misordered trusted-ID middleware is caught rather
- * than overwritten.
+ * to a different ID, so a misordered middleware is caught rather than silently
+ * overwritten.
  */
-export declare function ensureRequestId(req: Request, res: Response): string;
-/** Replace secret-looking path segments with `:id`. */
+export declare function ensureRequestId(_req: Request, res: Response): string;
+/**
+ * Wrap a mounted Express sub-router so its static mount pattern is recorded on
+ * entry, kept across sync/async error unwinds (for app-local error middleware
+ * and `installErrorTelemetry`), and popped on clean router exit (`next()`,
+ * `next("router")`, `next("route")`). Never emits raw `req.baseUrl`, so
+ * parameterized mounts like `/locations/:locationKey` and case-variant paths
+ * like `/API/health` never leak caller text.
+ *
+ * Mount directly at the `use()` site:
+ *
+ *   app.use("/api", requireAuth, recordRouterBase("/api", api));
+ *   api.use("/locations/:locationKey", requireLocation, recordRouterBase("/locations/:locationKey", scoped));
+ */
+export declare function recordRouterBase(mountPattern: string, router: RequestHandler): RequestHandler;
+/**
+ * Mark a static route pattern for a pre-route gate (a middleware that answers
+ * before any route matches) or for a `RegExp` catch-all route handler. A later
+ * matched concrete Express route overrides a pre-route gate pattern.
+ */
+export declare function setRequestLogPattern(res: Response, pattern: string): void;
+/**
+ * Compute the safe logged path for a request (SEC-04): never a raw caller path
+ * or query string, and never mutates `req.path`.
+ *
+ * Priority:
+ *   1. Matched concrete Express route (`string` or `Array` with strings),
+ *      prefixed with any active `recordRouterBase` mount patterns.
+ *   2. Explicit pattern marked via `setRequestLogPattern(res, pattern)`.
+ *   3. Matched `RegExp` route (`${base}/(regexp)` or `"/(regexp)"`).
+ *   4. Fixed unrouted label according to `unroutedMode` (`"web"` or `"api"`).
+ */
+export declare function loggedRequestPath(req: Request, res: Response): string;
+/** Replace secret-looking path segments with `:id`. Kept for backward compatibility. */
 export declare function redactPath(path: string): string;
 export interface RequestTelemetryOptions {
     /**
-     * Paths whose SUCCESSFUL responses produce no line. Failures on these paths
-     * are always logged. Defaults to the health endpoint.
-     *
-     * This is not tidiness. On the one app that ran this telemetry in production,
-     * `/health` produced 14,701 lines in 24 hours against 206 for `/api/*` — 98.3%
-     * of the volume, on a platform that bills by volume, burying every line that
-     * mattered. `mule-labour-live` had already reached that conclusion
-     * independently and excluded `/health` in its own logger; adopting this
-     * package would have silently reverted that decision.
-     *
-     * Successful health checks are the definition of uninteresting: the uptime
-     * monitor already records them, once per app rather than once per probe. A
-     * FAILING health check is very interesting, so it still gets logged.
+     * Route patterns or exact health paths whose SUCCESSFUL responses produce no
+     * `http_request` line. Failures (`>= 400`) and mid-response aborts are always
+     * logged. Defaults to `["/health"]`.
      */
     ignoreSuccessfulPaths?: string[];
+    /**
+     * Fixed unrouted label mode for requests no route answered and no pre-route
+     * gate marked. `"web"` (default) distinguishes `/`, `/health`, `/api/health`,
+     * `/api/(unrouted)`, `/auth/(unrouted)`, `/(asset)`, `/(page)`, and
+     * `(unrouted)`. `"api"` (for API-only services such as Mule Notify) emits
+     * `/health` (and any configured literal `ignoreSuccessfulPaths` on GET/HEAD)
+     * and `(unrouted)` for everything else.
+     */
+    unroutedMode?: UnroutedPathMode;
 }
 /**
- * One `http_request` line per response — finished OR aborted — and an
- * `X-Request-ID` header.
+ * One `http_request` line per response — finished OR aborted — with a
+ * server-issued `X-Request-ID`, route-pattern `path`, and validated `cf_ray`
+ * (SEC-04).
  *
  * Install this BEFORE the routes, and before the body parsers: Express runs
  * middleware in registration order, so a request rejected for an oversized
  * payload never reaches anything registered later, and that 413 is exactly the
  * one worth seeing.
  *
- * An inbound `X-Request-ID` is honoured so a chain of calls shares one id, but
- * only when it is 1 to 200 visible ASCII characters (`isWellFormedRequestId`);
- * otherwise a UUID is minted. A well-formed inbound id is still chosen by the
- * caller and proves nothing, and an audit event records it permanently: an app
- * that writes money should set a server-issued id on `res.locals.requestId`
- * before this middleware, which then keeps it.
- *
- * Logged paths are passed through `redactPath`, so a capability token sitting in
- * a path segment does not reach the log source.
+ * Inbound `X-Request-ID` is never adopted: a fresh UUID is minted unless
+ * server middleware registered before caller attribution and telemetry already
+ * put a well-formed ID on `res.locals.requestId`.
  */
 export declare function installRequestTelemetry(app: Express, options?: RequestTelemetryOptions): void;
 /**

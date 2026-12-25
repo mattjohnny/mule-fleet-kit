@@ -1035,6 +1035,335 @@ describe("check-action-pins", () => {
     }
   });
 
+  it("checks uses: inside multiline and single-line flow steps without regressing origin/main", () => {
+    const passDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  flow_only:",
+        "    steps: [",
+        "      {",
+        `        uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "      }",
+        "    ]",
+        "  flow_mixed:",
+        "    steps:",
+        "      - {",
+        `          uses: actions/checkout@${VALID_SHA}, # v4.4.0`,
+        "          run: npm ci --ignore-scripts",
+        "        }",
+        "      - { uses: ./local/action, with: { uses: actions/setup-node@v4 } }",
+      ].join("\n"),
+    });
+    const pass = checkActionPins(passDir);
+    assert.equal(pass.ok, true, pass.messages.join("\n"));
+    assert.equal(pass.usesSeen, 3);
+    assert.equal(pass.npmCiSeen, 1);
+
+    const failDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "      - {",
+        "          uses: actions/setup-node@v4",
+        "        }",
+        "      - { uses: actions/cache@v4 }",
+        "  flow_list:",
+        "    steps: [",
+        "      {",
+        "        uses: actions/upload-artifact@v4",
+        "      }",
+        "    ]",
+      ].join("\n"),
+      ".github/actions/composite/action.yml": [
+        "runs:",
+        "  using: composite",
+        "  steps:",
+        "    - {",
+        "        uses: actions/setup-node@v4",
+        "      }",
+      ].join("\n"),
+    });
+    const fail = checkActionPins(failDir);
+    assert.equal(fail.ok, false);
+    assert.equal(fail.usesSeen, 5);
+    assert.equal(fail.unpinnedUses.length, 4);
+    const joined = fail.messages.join("\n");
+    assert.match(joined, /\.github\/workflows\/ci\.yml:6:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:8:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:12:/);
+    assert.match(joined, /\.github\/actions\/composite\/action\.yml:5:/);
+  });
+
+  it("terminates unclosed quoted scalars and unclosed flow steps on dedent (never fails open)", () => {
+    const wfDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  unclosed_double:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        '      - run: "echo unclosed',
+        "  unclosed_single:",
+        "    steps:",
+        "      - run: 'echo unclosed",
+        "  unclosed_flow_step:",
+        "    steps:",
+        "      - { name: bad",
+        "      - uses: actions/setup-node@v4",
+        "  unclosed_flow_list:",
+        "    steps: [",
+        "      { name: bad",
+        "  downstream:",
+        "    services:",
+        "      postgres:",
+        "        image: postgres:17",
+        "    steps:",
+        "      - uses: actions/cache@v4",
+        "      - run: npm ci",
+      ].join("\n"),
+      "render.yaml": [
+        "services:",
+        "  - type: web",
+        '    buildCommand: "echo unclosed',
+        "    startCommand: npm ci",
+        "  - { name: bad",
+        "  - type: web",
+        "    buildCommand: npm ci --include=dev",
+      ].join("\n"),
+    });
+    const res = checkActionPins(wfDir);
+    assert.equal(res.ok, false);
+    assert.equal(res.unpinnedImages.length, 1);
+    assert.equal(res.unpinnedUses.length, 2);
+    assert.equal(res.unsafeNpmCi.length, 3);
+    const joined = res.messages.join("\n");
+    assert.match(joined, /\.github\/workflows\/ci\.yml:12:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:19:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:21:/);
+    assert.match(joined, /\.github\/workflows\/ci\.yml:22:/);
+    assert.match(joined, /render\.yaml:4:/);
+    assert.match(joined, /render\.yaml:7:/);
+  });
+
+  it("handles multiline and next-line values inside flow mappings", () => {
+    const validUses = `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`;
+    const failDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        validUses,
+        "      - {",
+        "          run:",
+        "            npm ci",
+        "        }",
+        "      - {",
+        "          run: npm",
+        "            ci",
+        "        }",
+        "      - {",
+        '          run: "npm',
+        '            ci"',
+        "        }",
+        "      - {",
+        "          run: 'npm",
+        "            ci'",
+        "        }",
+        "      - {",
+        "          uses:",
+        "            actions/setup-node@v4",
+        "        }",
+      ].join("\n"),
+      "render.yaml": [
+        "services:",
+        "  - {",
+        "      buildCommand:",
+        "        npm ci",
+        "    }",
+        "  - {",
+        "      buildCommand: npm",
+        "        ci",
+        "    }",
+      ].join("\n"),
+    });
+    const fail = checkActionPins(failDir);
+    assert.equal(fail.ok, false);
+    assert.equal(fail.npmCiSeen, 6);
+    assert.equal(fail.unsafeNpmCi.length, 6);
+    assert.equal(fail.unpinnedUses.length, 1);
+    const joined = fail.messages.join("\n");
+    for (const line of [7, 10, 14, 18]) {
+      assert.match(joined, new RegExp(`\\.github/workflows/ci\\.yml:${line}:`));
+    }
+    assert.match(joined, /\.github\/workflows\/ci\.yml:23:/);
+    assert.match(joined, /render\.yaml:4:/);
+    assert.match(joined, /render\.yaml:7:/);
+  });
+
+  it("handles path-qualified wrappers and sh -oc short-flag clusters", () => {
+    const failDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "      - run: /usr/bin/env npm ci",
+        '      - run: /usr/bin/env -S "npm ci"',
+        "      - run: /usr/bin/sudo npm ci",
+        "      - run: /usr/bin/timeout 60 npm ci",
+        "      - run: /usr/bin/nice -n 5 npm ci",
+        "      - run: /usr/local/bin/corepack npm ci",
+        "      - run: sh -oc pipefail 'npm ci'",
+        "      - run: bash -eo pipefail -c 'npm ci'",
+        "      - run: sh -o pipefail -c 'npm ci'",
+        "      - run: sh +o errexit -c 'npm ci'",
+      ].join("\n"),
+    });
+    const fail = checkActionPins(failDir);
+    assert.equal(fail.ok, false);
+    assert.equal(fail.npmCiSeen, 10);
+    assert.equal(fail.unsafeNpmCi.length, 10);
+    const joined = fail.messages.join("\n");
+    for (let line = 5; line <= 14; line += 1) {
+      assert.match(joined, new RegExp(`\\.github/workflows/ci\\.yml:${line}:`));
+    }
+  });
+
+  it("handles YAML 1.2 flow quotes with #, implicit sequence pairs, comments, colons, indented ---, and bash/env clusters", () => {
+    const validUses = `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`;
+    const passDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  a:",
+        "    steps:",
+        validUses,
+        "  b:",
+        "    steps: [",
+        `      { uses: actions/checkout@${VALID_SHA} }, # v4.4.0`,
+        "      { run: echo ok }",
+        "    ]",
+        "  c:",
+        "    steps: [",
+        `      uses: actions/checkout@${VALID_SHA} # v4.4.0`,
+        "    ]",
+      ].join("\n"),
+      "render.yaml": [
+        "services:",
+        "  - {",
+        "      type: web,",
+        "      domains: [ buildCommand:npm ci ],",
+        "      buildCommand: npm ci --ignore-scripts",
+        "    }",
+      ].join("\n"),
+    });
+    const pass = checkActionPins(passDir);
+    assert.equal(pass.ok, true, pass.messages.join("\n"));
+    assert.equal(pass.usesSeen, 3);
+    assert.equal(pass.npmCiSeen, 1);
+
+    const failDir = makeRepo({
+      ".github/workflows/ci.yml": [
+        "jobs:",
+        "  verify:",
+        "    steps:",
+        validUses,
+        "      - {",
+        '          name: "step',
+        '            #1",',
+        "          uses: actions/setup-node@v4,",
+        "          run: npm ci",
+        "        }",
+        "      - {",
+        "          with: {",
+        "            paths: [",
+        "              dist # see note [1",
+        "            ]",
+        "          },",
+        "          uses: actions/cache@v4,",
+        "          run: npm ci",
+        "        }",
+        "      - {",
+        "          with: {",
+        "            args: [",
+        '              "hello',
+        '               world',
+        '              "]',
+        "          },",
+        "          uses: actions/upload-artifact@v4,",
+        "          run: npm ci",
+        "        }",
+        "      - {",
+        "          with: { list: [",
+        '            a:"b',
+        "          ] },",
+        "          uses: actions/download-artifact@v4,",
+        "          run: npm ci",
+        "        }",
+        "      - {",
+        "          uses: [ actions/setup-node@v4 ]",
+        "        }",
+        "      - {",
+        "          with: { a: [ 1 },",
+        "          uses: actions/setup-python@v5,",
+        "          run: npm ci",
+        "        }",
+        "      -",
+        "        {",
+        "       name: step, run: npm ci",
+        "        }",
+        "      - name: Print banner",
+        '        run: "echo',
+        "          ---",
+        '          && npm ci"',
+        "      - run: bash -O extglob -c 'npm ci'",
+        "      - run: bash +O globstar -c 'npm ci'",
+        "      - run: bash -oo errexit pipefail -c 'npm ci'",
+        "      - run: bash --rcfile /dev/null -c 'npm ci'",
+        "      - run: /usr/bin/env --split-string='npm ci'",
+        "      - run: /usr/bin/env -S'npm ci'",
+        "      - run: /usr/bin/env -iS '/usr/local/bin/npm ci'",
+        "      - run: /usr/bin/env -iu FOO /usr/local/bin/npm ci",
+        "      - run: /usr/bin/env -iC . /usr/local/bin/npm ci",
+        "      - run: exec -ca mynpm npm ci",
+        "      - run: sudo -Eu root npm ci",
+        "  implicit_seq:",
+        "    steps: [",
+        "      uses: actions/setup-go@v5,",
+        "      run: npm ci",
+        "    ]",
+        "  next_line_seq:",
+        "    steps:",
+        "      [{ uses: actions/setup-ruby@v1, run: npm ci }]",
+      ].join("\n"),
+      "render.yaml": [
+        "services:",
+        "  - {",
+        '      name: "app',
+        '        #1",',
+        "      buildCommand: npm ci",
+        "    }",
+        "  -",
+        "    {",
+        "   type: web, buildCommand: npm ci",
+        "    }",
+      ].join("\n"),
+    });
+    const fail = checkActionPins(failDir);
+    assert.equal(fail.ok, false);
+    assert.equal(fail.unpinnedUses.length, 8);
+    assert.equal(fail.unsafeNpmCi.length, 22);
+    const joined = fail.messages.join("\n");
+    for (const line of [8, 17, 27, 34, 38, 42, 66, 71]) {
+      assert.match(joined, new RegExp(`\\.github/workflows/ci\\.yml:${line}:`));
+    }
+    for (const line of [9, 18, 28, 35, 43, 47, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 67, 71]) {
+      assert.match(joined, new RegExp(`\\.github/workflows/ci\\.yml:${line}:`));
+    }
+    assert.match(joined, /render\.yaml:5:/);
+    assert.match(joined, /render\.yaml:9:/);
+  });
+
   it("kills deliberate single-branch breakages in isolated copies of check-action-pins.mjs", async () => {
     const source = fs.readFileSync(scriptPath, "utf8").replaceAll("\r\n", "\n");
     const validUses = `      - uses: actions/checkout@${VALID_SHA} # v4.4.0`;

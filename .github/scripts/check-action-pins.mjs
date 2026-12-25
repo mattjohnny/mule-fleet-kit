@@ -239,8 +239,69 @@ function scanDoubleQuoted(raw, startIndex) {
   return { text, closed: false, end: raw.length, escapedEol };
 }
 
-function createFlowState(allowedKeys) {
-  return { allowedKeys, stack: [], objDepth: 0 };
+function createFlowState(allowedKeys, indent, checkUses = false) {
+  return { allowedKeys, indent, checkUses, stack: [], objDepth: 0, active: null };
+}
+
+function isDirectFlowEntry(stack) {
+  if (stack.length === 1) return stack[0] === "{" || stack[0] === "[";
+  return stack.length === 2 && stack[0] === "[" && stack[1] === "{";
+}
+
+function peekFlowComment(text, start) {
+  let p = start;
+  const n = text.length;
+  const skip = () => {
+    while (p < n && (text[p] === " " || text[p] === "\t")) p += 1;
+  };
+  skip();
+  if (p < n && text[p] === "#") return text.slice(p).trim();
+  if (p < n && text[p] === ",") {
+    p += 1;
+    skip();
+    return p < n && text[p] === "#" ? text.slice(p).trim() : "";
+  }
+  let closed = false;
+  while (p < n && (text[p] === "}" || text[p] === "]")) {
+    closed = true;
+    p += 1;
+    skip();
+    if (p < n && text[p] === "#") return text.slice(p).trim();
+  }
+  if (closed && p < n && text[p] === ",") {
+    p += 1;
+    skip();
+    if (p < n && text[p] === "#") return text.slice(p).trim();
+  }
+  return "";
+}
+
+function finishFlowValue(flow, active, trailingComment, ctx) {
+  if (!active.direct) return;
+  if (flow.checkUses && active.key === "uses") {
+    ctx.state.usesSeen += 1;
+    const ref = active.chunks
+      .map((chunk) => chunk.text)
+      .join(" ")
+      .trim();
+    const line = active.chunks[0]?.line ?? active.startLine;
+    const comment = (active.inlineComment || trailingComment || "").trim();
+    if (!ref || !isValidActionRef(ref, comment)) {
+      const excerpt = (ctx.lines[line - 1] ?? "").trim();
+      ctx.state.unpinnedUses.push(`${ctx.file}:${line}: ${excerpt}`);
+    }
+    return;
+  }
+  if (flow.allowedKeys.has(active.key) && active.chunks.length > 0) {
+    inspectShellChunks(active.chunks, ctx);
+  }
+}
+
+function flushFlowState(flow, ctx) {
+  if (flow && flow.active !== null) {
+    if (!flow.active.isKeyOrItem) finishFlowValue(flow, flow.active, "", ctx);
+    flow.active = null;
+  }
 }
 
 function stepFlowLine(flow, text, lineNumber, ctx) {
@@ -249,6 +310,136 @@ function stepFlowLine(flow, text, lineNumber, ctx) {
   const skipWs = () => {
     while (i < n && (text[i] === " " || text[i] === "\t")) i += 1;
   };
+  const readPlainFlow = () => {
+    const start = i;
+    while (i < n && text[i] !== "," && text[i] !== "}" && text[i] !== "]") {
+      if (text[i] === "#" && (i === start || /\s/.test(text[i - 1]))) break;
+      i += 1;
+    }
+    return text.slice(start, i).trim();
+  };
+  const readColonValue = (key, direct) => {
+    i += 1;
+    skipWs();
+    const makeActive = (kind, chunks, noSpace = false, inlineComment = "") => ({
+      key: key ?? "",
+      direct,
+      kind,
+      chunks,
+      sawBlank: false,
+      noSpace,
+      startLine: lineNumber,
+      inlineComment,
+      isKeyOrItem: false,
+    });
+    if (i >= n || text[i] === "#") {
+      if (key) flow.active = makeActive("await", []);
+      return true;
+    }
+    if (text[i] === "{" || text[i] === "[") {
+      if (flow.checkUses && direct && key === "uses") {
+        ctx.state.usesSeen += 1;
+        const excerpt = (ctx.lines[lineNumber - 1] ?? "").trim();
+        ctx.state.unpinnedUses.push(`${ctx.file}:${lineNumber}: ${excerpt}`);
+      }
+      return false;
+    }
+    if (text[i] === "," || text[i] === "}" || text[i] === "]") {
+      if (key) finishFlowValue(flow, makeActive("plain", []), peekFlowComment(text, i), ctx);
+      return false;
+    }
+    if (text[i] === "'" || text[i] === '"') {
+      const kind = text[i] === "'" ? "single" : "double";
+      const q = kind === "single" ? scanSingleQuoted(text, i + 1) : scanDoubleQuoted(text, i + 1);
+      const chunks = q.text ? [{ line: lineNumber, text: q.text }] : [];
+      if (!q.closed) {
+        if (key) flow.active = makeActive(kind, chunks, Boolean(q.escapedEol));
+        return true;
+      }
+      i = q.end;
+      if (key) finishFlowValue(flow, makeActive(kind, chunks), peekFlowComment(text, i), ctx);
+      return false;
+    }
+    const val = readPlainFlow();
+    const chunks = val ? [{ line: lineNumber, text: val }] : [];
+    if (i < n && (text[i] === "," || text[i] === "}" || text[i] === "]")) {
+      if (key) finishFlowValue(flow, makeActive("plain", chunks), peekFlowComment(text, i), ctx);
+      return false;
+    }
+    const comment = i < n && text[i] === "#" ? text.slice(i).trim() : "";
+    if (key) flow.active = makeActive("plain", chunks, false, comment);
+    return true;
+  };
+
+  if (flow.active !== null) {
+    const act = flow.active;
+    if (act.kind === "single" || act.kind === "double") {
+      const scan = act.kind === "single" ? scanSingleQuoted : scanDoubleQuoted;
+      const q = scan(text, i);
+      const sep = act.noSpace ? "" : act.sawBlank ? "\n" : " ";
+      act.sawBlank = false;
+      act.noSpace = Boolean(q.escapedEol);
+      if (act.isKeyOrItem) {
+        act.keyBuf = act.keyBuf ? act.keyBuf + sep + q.text : q.text;
+        if (!q.closed) return flow;
+        i = q.end;
+        flow.active = null;
+        skipWs();
+        if (i < n && text[i] === ":") {
+          if (readColonValue(act.keyBuf, isDirectFlowEntry(flow.stack))) return flow;
+        }
+      } else {
+        if (q.text) act.chunks.push({ line: lineNumber, text: q.text, sep });
+        if (!q.closed) return flow;
+        i = q.end;
+        finishFlowValue(flow, act, peekFlowComment(text, i), ctx);
+        flow.active = null;
+      }
+    } else {
+      skipWs();
+      if (i >= n || text[i] === "#") {
+        if (i < n && act.kind === "plain" && !act.inlineComment) {
+          act.inlineComment = text.slice(i).trim();
+        }
+        return flow;
+      }
+      if (act.kind === "await" && (text[i] === "{" || text[i] === "[")) {
+        if (flow.checkUses && act.direct && act.key === "uses") {
+          ctx.state.usesSeen += 1;
+          const excerpt = (ctx.lines[act.startLine - 1] ?? "").trim();
+          ctx.state.unpinnedUses.push(`${ctx.file}:${act.startLine}: ${excerpt}`);
+        }
+        flow.active = null;
+      } else if (text[i] === "," || text[i] === "}" || text[i] === "]") {
+        finishFlowValue(flow, act, peekFlowComment(text, i), ctx);
+        flow.active = null;
+      } else if (act.kind === "await" && (text[i] === "'" || text[i] === '"')) {
+        const kind = text[i] === "'" ? "single" : "double";
+        const q = kind === "single" ? scanSingleQuoted(text, i + 1) : scanDoubleQuoted(text, i + 1);
+        act.kind = kind;
+        act.noSpace = Boolean(q.escapedEol);
+        if (q.text) act.chunks.push({ line: lineNumber, text: q.text });
+        if (!q.closed) return flow;
+        i = q.end;
+        finishFlowValue(flow, act, peekFlowComment(text, i), ctx);
+        flow.active = null;
+      } else {
+        const part = readPlainFlow();
+        const sep = act.chunks.length === 0 ? undefined : act.sawBlank ? "\n" : " ";
+        act.sawBlank = false;
+        act.kind = "plain";
+        if (part) act.chunks.push({ line: lineNumber, text: part, sep });
+        if (i < n && (text[i] === "," || text[i] === "}" || text[i] === "]")) {
+          finishFlowValue(flow, act, peekFlowComment(text, i), ctx);
+          flow.active = null;
+        } else {
+          if (i < n && text[i] === "#") act.inlineComment = text.slice(i).trim();
+          return flow;
+        }
+      }
+    }
+  }
+
   while (i < n) {
     skipWs();
     if (i >= n || text[i] === "#") break;
@@ -266,15 +457,22 @@ function stepFlowLine(flow, text, lineNumber, ctx) {
       continue;
     }
     if (ch === "}") {
-      if (flow.stack.at(-1) === "{") {
-        flow.stack.pop();
-        flow.objDepth -= 1;
+      const openIdx = flow.stack.lastIndexOf("{");
+      if (openIdx !== -1) {
+        while (flow.stack.length > openIdx) {
+          if (flow.stack.pop() === "{") flow.objDepth -= 1;
+        }
       }
       i += 1;
       continue;
     }
     if (ch === "]") {
-      if (flow.stack.at(-1) === "[") flow.stack.pop();
+      const openIdx = flow.stack.lastIndexOf("[");
+      if (openIdx !== -1) {
+        while (flow.stack.length > openIdx) {
+          if (flow.stack.pop() === "{") flow.objDepth -= 1;
+        }
+      }
       i += 1;
       continue;
     }
@@ -284,49 +482,48 @@ function stepFlowLine(flow, text, lineNumber, ctx) {
     }
 
     let key = null;
-    if (ch === "'") {
-      const q = scanSingleQuoted(text, i + 1);
-      key = q.text;
-      i = q.end;
-    } else if (ch === '"') {
-      const q = scanDoubleQuoted(text, i + 1);
+    if (ch === "'" || ch === '"') {
+      const kind = ch === "'" ? "single" : "double";
+      const q = kind === "single" ? scanSingleQuoted(text, i + 1) : scanDoubleQuoted(text, i + 1);
+      if (!q.closed) {
+        flow.active = {
+          key: "",
+          direct: false,
+          kind,
+          chunks: [],
+          sawBlank: false,
+          noSpace: Boolean(q.escapedEol),
+          startLine: lineNumber,
+          inlineComment: "",
+          isKeyOrItem: true,
+          keyBuf: q.text,
+        };
+        break;
+      }
       key = q.text;
       i = q.end;
     } else {
       const start = i;
-      while (i < n && !/[:,\]{}[]/.test(text[i])) i += 1;
+      while (i < n && !/[,\]{}[]/.test(text[i])) {
+        if (text[i] === "#" && (i === start || /\s/.test(text[i - 1]))) break;
+        if (text[i] === ":" && (i + 1 >= n || /[\s,[\]{}]/.test(text[i + 1]))) break;
+        i += 1;
+      }
       key = text.slice(start, i).trim();
     }
     skipWs();
-    if (i >= n || text[i] !== ":") continue;
-    i += 1;
-    skipWs();
-    if (i >= n) break;
-    if (text[i] === "{" || text[i] === "[") continue;
-
-    let val = "";
-    if (text[i] === "'") {
-      const q = scanSingleQuoted(text, i + 1);
-      val = q.text;
-      i = q.end;
-    } else if (text[i] === '"') {
-      const q = scanDoubleQuoted(text, i + 1);
-      val = q.text;
-      i = q.end;
-    } else {
-      const start = i;
-      while (i < n && text[i] !== "," && text[i] !== "}" && text[i] !== "]") {
-        if (text[i] === "#" && (i === start || /\s/.test(text[i - 1]))) break;
-        i += 1;
-      }
-      val = text.slice(start, i).trim();
+    if (i >= n || text[i] !== ":") {
+      if (i === iterStart) i += 1;
+      continue;
     }
-    if (flow.objDepth === 1 && key && flow.allowedKeys.has(key) && val) {
-      inspectShellChunks([{ line: lineNumber, text: val }], ctx);
-    }
+    if (readColonValue(key, isDirectFlowEntry(flow.stack))) break;
     if (i === iterStart) i += 1;
   }
-  return flow.stack.length > 0 ? flow : null;
+  if (flow.stack.length === 0) {
+    flushFlowState(flow, ctx);
+    return null;
+  }
+  return flow;
 }
 
 function buildSource(chunks) {
@@ -706,7 +903,8 @@ function unwrapCommandPrefix(tokens, inspectSubshell) {
       idx += 1;
       continue;
     }
-    if (SHELL_WRAPPERS.has(w)) {
+    const cmd = commandBasename(w);
+    if (SHELL_WRAPPERS.has(cmd)) {
       idx += 1;
       while (idx < words.length && words[idx].value.startsWith("-")) {
         const flag = words[idx].value;
@@ -715,17 +913,17 @@ function unwrapCommandPrefix(tokens, inspectSubshell) {
       }
       continue;
     }
-    if (w === "exec") {
+    if (cmd === "exec") {
       idx += 1;
       while (idx < words.length && words[idx].value.startsWith("-")) {
         const flag = words[idx].value;
         idx += 1;
         if (flag === "--") break;
-        if (flag === "-a" && idx < words.length) idx += 1;
+        if (/^-[A-Za-z]*a$/.test(flag) && idx < words.length) idx += 1;
       }
       continue;
     }
-    if (w === "nice") {
+    if (cmd === "nice") {
       idx += 1;
       while (idx < words.length && words[idx].value.startsWith("-")) {
         const flag = words[idx].value;
@@ -735,7 +933,7 @@ function unwrapCommandPrefix(tokens, inspectSubshell) {
       }
       continue;
     }
-    if (w === "timeout") {
+    if (cmd === "timeout") {
       idx += 1;
       while (idx < words.length && words[idx].value.startsWith("-")) {
         const flag = words[idx].value;
@@ -746,17 +944,18 @@ function unwrapCommandPrefix(tokens, inspectSubshell) {
       if (idx < words.length) idx += 1;
       continue;
     }
-    if (w === "sudo") {
+    if (cmd === "sudo") {
       idx += 1;
       while (idx < words.length && words[idx].value.startsWith("-")) {
         const flag = words[idx].value;
         idx += 1;
         if (flag === "--") break;
-        if (SUDO_VALUE_FLAGS.has(flag) && idx < words.length) idx += 1;
+        const takesArg = SUDO_VALUE_FLAGS.has(flag) || /^-[A-Za-z]*[ugChprtT]$/.test(flag);
+        if (takesArg && idx < words.length) idx += 1;
       }
       continue;
     }
-    if (w === "env") {
+    if (cmd === "env") {
       idx += 1;
       while (idx < words.length) {
         const arg = words[idx].value;
@@ -764,11 +963,20 @@ function unwrapCommandPrefix(tokens, inspectSubshell) {
           idx += 1;
           break;
         }
-        if ((arg === "-S" || arg === "--split-string") && idx + 1 < words.length) {
+        if (arg.startsWith("--split-string=")) {
+          inspectSubshell({ value: arg.slice("--split-string=".length), line: words[idx].line });
+          return { words, idx: words.length };
+        }
+        const attachedS = /^-[A-Za-z]*S(.+)$/.exec(arg);
+        if (attachedS) {
+          inspectSubshell({ value: attachedS[1], line: words[idx].line });
+          return { words, idx: words.length };
+        }
+        if ((arg === "--split-string" || /^-[A-Za-z]*S$/.test(arg)) && idx + 1 < words.length) {
           inspectSubshell(words[idx + 1]);
           return { words, idx: words.length };
         }
-        if (ENV_VALUE_FLAGS.has(arg)) {
+        if (ENV_VALUE_FLAGS.has(arg) || /^-[A-Za-z]*[uC]$/.test(arg)) {
           idx += 2;
           continue;
         }
@@ -801,8 +1009,15 @@ function inspectArgv(tokens, onNpmCi, inspectSubshell) {
         break;
       }
       if (!arg.startsWith("-") && !arg.startsWith("+")) break;
+      if (arg === "--rcfile" || arg === "--init-file") {
+        j += 2;
+        continue;
+      }
       if (/^-[A-Za-z]*c[A-Za-z]*$/.test(arg)) sawC = true;
-      if (/^[-+][A-Za-z]*o$/.test(arg)) j += 1;
+      if (/^[-+][A-Za-z]+$/.test(arg)) {
+        const oCount = (arg.match(/[oO]/g) ?? []).length;
+        j += oCount;
+      }
       j += 1;
     }
     if (sawC && j < words.length) inspectSubshell(words[j]);
@@ -1003,7 +1218,7 @@ function startYamlScalar(rest, keyIndent, lineNumber, ctx, scanShell) {
 
 function advanceYamlPending(pending, raw, indent, lineNumber, ctx) {
   const trimmed = raw.slice(indent);
-  const docEnd = /^(?:---|\.\.\.)(?:\s|$)/.test(trimmed);
+  const docEnd = indent === 0 && /^(?:---|\.\.\.)(?:\s|$)/.test(trimmed);
   if (pending.kind === "unknown") {
     if (indent <= pending.indent || docEnd) return { consumed: false, pending: null };
     if (raw[indent] === "#") return { consumed: true, pending };
@@ -1027,7 +1242,7 @@ function advanceYamlPending(pending, raw, indent, lineNumber, ctx) {
     return { consumed: true, pending };
   }
 
-  if (indent <= pending.indent && (docEnd || !pending.scanShell)) {
+  if (indent <= pending.indent || docEnd) {
     if (pending.scanShell) inspectShellChunks(pending.chunks, ctx);
     return { consumed: false, pending: null };
   }
@@ -1050,6 +1265,10 @@ function stepYamlScalar(scalar, raw, lineNumber, ctx) {
       scalar.block.lines.push({ line: lineNumber, blank: true, indent: 0, text: "" });
     } else if (scalar.pending) {
       scalar.pending.sawBlank = true;
+      scalar.pending.noSpace = false;
+    } else if (scalar.flow && scalar.flow.active) {
+      scalar.flow.active.sawBlank = true;
+      scalar.flow.active.noSpace = false;
     }
     return { skip: true, indent: 0 };
   }
@@ -1077,9 +1296,14 @@ function stepYamlScalar(scalar, raw, lineNumber, ctx) {
     if (next.consumed) return { skip: true, indent };
   }
   if (scalar.flow !== null) {
-    if (raw[indent] === "#") return { skip: true, indent };
+    const act = scalar.flow.active;
+    const inFlowQuote = act !== null && (act.kind === "single" || act.kind === "double");
+    if (raw[indent] === "#" && !inFlowQuote) return { skip: true, indent };
     const trimmed = raw.slice(indent);
-    if (/^(?:---|\.\.\.)(?:\s|$)/.test(trimmed)) {
+    const docEnd = indent === 0 && /^(?:---|\.\.\.)(?:\s|$)/.test(trimmed);
+    const dedentEnd = indent <= scalar.flow.indent && !/^[}\]]/.test(trimmed);
+    if (docEnd || dedentEnd) {
+      flushFlowState(scalar.flow, ctx);
       scalar.flow = null;
       return { skip: false, indent };
     }
@@ -1094,6 +1318,7 @@ function flushYamlScalar(scalar, ctx) {
   if (scalar.pending !== null && scalar.pending.scanShell) {
     inspectShellChunks(scalar.pending.chunks, ctx);
   }
+  flushFlowState(scalar.flow, ctx);
 }
 
 function checkRenderYaml(rootDir, state) {
@@ -1102,6 +1327,7 @@ function checkRenderYaml(rootDir, state) {
   const lines = readFileSync(fullPath, "utf8").split(/\r?\n/);
   const ctx = { file: "render.yaml", lines, state };
   const scalar = { block: null, pending: null, flow: null };
+  let parentIndent = null;
 
   for (let index = 0; index < lines.length; index += 1) {
     const raw = lines[index];
@@ -1111,7 +1337,10 @@ function checkRenderYaml(rootDir, state) {
     const { indent } = step;
     if (raw[indent] === "#") continue;
     const trimmed = raw.slice(indent);
-    if (/^(?:---|\.\.\.)(?:\s|$)/.test(trimmed)) continue;
+    if (indent === 0 && /^(?:---|\.\.\.)(?:\s|$)/.test(trimmed)) {
+      parentIndent = null;
+      continue;
+    }
 
     let keyPart = trimmed;
     let keyIndent = indent;
@@ -1120,6 +1349,10 @@ function checkRenderYaml(rootDir, state) {
       const afterDash = trimmed.slice(1);
       keyPart = afterDash.trimStart();
       keyIndent = indent + 1 + (afterDash.length - keyPart.length);
+      if (!keyPart) {
+        parentIndent = indent;
+        continue;
+      }
     }
 
     const keyMatch = KEY_LINE.exec(keyPart);
@@ -1128,18 +1361,23 @@ function checkRenderYaml(rootDir, state) {
       if (bareBlock) {
         scalar.block = bareBlock;
       } else if (keyPart.startsWith("{") || keyPart.startsWith("[")) {
-        scalar.flow = stepFlowLine(createFlowState(RENDER_KEYS), keyPart, lineNumber, ctx);
+        const flowIndent = isSeqItem ? indent : (parentIndent ?? indent);
+        const flow = createFlowState(RENDER_KEYS, flowIndent);
+        scalar.flow = stepFlowLine(flow, keyPart, lineNumber, ctx);
       }
+      parentIndent = null;
       continue;
     }
 
     const key = keyMatch[1] ?? keyMatch[2] ?? keyMatch[3];
     const rest = keyMatch[4] ?? keyMatch[5] ?? "";
+    parentIndent = rest.trim() === "" ? keyIndent : null;
     const isCmd = RENDER_KEYS.has(key);
     const trimmedRest = rest.trimStart();
     if (!isCmd && (trimmedRest.startsWith("{") || trimmedRest.startsWith("["))) {
       if (key === "services") {
-        scalar.flow = stepFlowLine(createFlowState(RENDER_KEYS), trimmedRest, lineNumber, ctx);
+        const flow = createFlowState(RENDER_KEYS, keyIndent);
+        scalar.flow = stepFlowLine(flow, trimmedRest, lineNumber, ctx);
       }
       continue;
     }
@@ -1352,7 +1590,7 @@ export function checkActionPins(rootDir = ".") {
       const { indent } = step;
       if (raw[indent] === "#") continue;
       const trimmed = raw.slice(indent);
-      if (/^(?:---|\.\.\.)(?:\s|$)/.test(trimmed)) {
+      if (indent === 0 && /^(?:---|\.\.\.)(?:\s|$)/.test(trimmed)) {
         stack.length = 0;
         continue;
       }
@@ -1380,10 +1618,13 @@ export function checkActionPins(rootDir = ".") {
       const keyMatch = KEY_LINE.exec(keyPart);
       if (!keyMatch) {
         const bareBlock = isSeqItem ? parseBlockScalar(keyPart, indent, false) : null;
+        const startsFlow = keyPart.startsWith("{") || keyPart.startsWith("[");
         if (bareBlock) {
           scalar.block = bareBlock;
-        } else if (isDirectStepsContext(stack) && keyPart.startsWith("{")) {
-          scalar.flow = stepFlowLine(createFlowState(WORKFLOW_RUN_KEYS), keyPart, lineNumber, ctx);
+        } else if (isDirectStepsContext(stack) && startsFlow) {
+          const flowIndent = isSeqItem ? indent : (stack.at(-1)?.indent ?? indent);
+          const flow = createFlowState(WORKFLOW_RUN_KEYS, flowIndent, true);
+          scalar.flow = stepFlowLine(flow, keyPart, lineNumber, ctx);
         }
         continue;
       }
@@ -1412,7 +1653,8 @@ export function checkActionPins(rootDir = ".") {
         stack.push({ indent: keyIndent, key });
         continue;
       } else if (isStepsHeader(stack, key) && hasInlineBody(rest)) {
-        scalar.flow = stepFlowLine(createFlowState(WORKFLOW_RUN_KEYS), rest, lineNumber, ctx);
+        const flow = createFlowState(WORKFLOW_RUN_KEYS, keyIndent, true);
+        scalar.flow = stepFlowLine(flow, rest, lineNumber, ctx);
         stack.push({ indent: keyIndent, key });
         continue;
       }

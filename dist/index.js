@@ -55,6 +55,7 @@ export { errorFields, errorSite, installErrorTelemetry, installProcessErrorHandl
 export { installTerminalErrorHandler, } from "./terminal-error.js";
 export { pingHeartbeat, runTrackedJob, } from "./jobs.js";
 export { addWeek53, businessDayBounds, businessDayOf, periodOf, prefillFiscalYear, } from "./calendar.js";
+export { canonicalLocationKey, filterGrantedLocations, findLocationGrant, hasLocationAccess, locationsMatch, } from "./location.js";
 export { installRenderCallerAttribution, } from "./caller-attribution.js";
 export { AUDIT_EVENT_SHAPE, AUDIT_NONE, auditCorrelationId, auditHash, auditValue, canonicalAuditJson, createAuditEvent, readAuditEvent, } from "./audit-event.js";
 export { createNoticeClient, } from "./notices.js";

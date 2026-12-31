@@ -100,6 +100,16 @@ export {
 } from "./calendar.js";
 
 export {
+  canonicalLocationKey,
+  filterGrantedLocations,
+  findLocationGrant,
+  hasLocationAccess,
+  locationsMatch,
+  type LocationGrant,
+  type LocationGrants,
+} from "./location.js";
+
+export {
   installRenderCallerAttribution,
   type CallerKey,
   type RenderCallerAttributionOptions,

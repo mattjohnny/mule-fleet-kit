@@ -2,7 +2,8 @@
 
 Shared infrastructure for The Mule's app fleet. Use the kit's Render caller
 attribution, HTTP security helpers, structured logging, error telemetry,
-terminal error handler, tracked jobs and heartbeats, business calendar, and
+terminal error handler, tracked jobs and heartbeats, business calendar,
+location-key canonicalization and exact grant-set helpers, and
 audit-event shape across apps. Post Slack notices through Mule Notify and
 verify off-site backup uploads. Each app owns
 its routes, thresholds, roles, and responses.
@@ -10,9 +11,15 @@ its routes, thresholds, roles, and responses.
 ## Install
 
 ```bash
-npm install github:mattjohnny/mule-fleet-kit#v0.12.0
+npm install github:mattjohnny/mule-fleet-kit#v0.13.0
 ```
 
+**v0.13.0** adds the pure, zero-alias, browser-safe
+[location-key matching](#location-keys-and-grant-sets) module
+(`@mule/fleet-kit/location` and root re-export): `canonicalLocationKey`,
+`locationsMatch`, `findLocationGrant`, `hasLocationAccess`, and
+`filterGrantedLocations`, plus `"sideEffects": false` for bundler tree-shaking.
+Zero new runtime dependencies.
 **v0.12.0** builds SEC-04 request telemetry directly into the kit: every
 request gets a server-issued UUID (inbound `X-Request-ID` is never adopted,
 echoed, logged, or stored in audit events), `http_request` and `unhandled_error`
@@ -595,6 +602,77 @@ periodOf("2026-11-07", [fy2027]); // { fiscalYear: 2027, period: 1, start: "2026
   read back from a database can be handed straight in; no function changes its
   input.
 
+## Location keys and grant sets
+
+Pure, stateless, zero-alias, browser-safe location-key canonicalization and
+exact grant-set matching (`src/location.ts`, exported from both
+`@mule/fleet-kit/location` and the package root `@mule/fleet-kit`). It has zero
+Node built-ins, zero external dependencies, and zero role, auth, catalogue, or
+Express awareness — callers pass already-authorized grants
+(`readonly T[] | "all"`).
+
+In a browser bundle, import from `@mule/fleet-kit/location` to avoid pulling in
+server modules (`package.json` declares `"sideEffects": false`). Node callers
+may import from either `@mule/fleet-kit/location` or `@mule/fleet-kit`.
+
+```ts
+import {
+  canonicalLocationKey,
+  filterGrantedLocations,
+  findLocationGrant,
+  hasLocationAccess,
+  locationsMatch,
+  type LocationGrant,
+  type LocationGrants,
+} from "@mule/fleet-kit/location";
+
+canonicalLocationKey("The Mule — Hamilton"); // "hamilton"
+canonicalLocationKey("Hamiltón");            // "hamilton"
+canonicalLocationKey("St. Catharines");      // "stcatharines"
+canonicalLocationKey("stcath");              // "stcath" (zero aliases in the kit)
+canonicalLocationKey("The Mule");            // "" (brand-only rejected)
+
+locationsMatch("hamilton", "milton");        // false (exact equality only)
+locationsMatch("oakville", "oakville east"); // false (no prefix containment)
+locationsMatch("", "");                      // false (empty matches nothing)
+
+findLocationGrant("all", "The Mule");        // null (denied even under "all")
+findLocationGrant(["hamilton", "hamilton"], "hamilton"); // null (ambiguous fails closed)
+hasLocationAccess(["hamilton"], "The Mule — Hamilton");  // true
+
+const rows = [{ id: 1, store: "The Mule — Burlington" }, { id: 2, store: "milton" }];
+filterGrantedLocations(["burlington"], rows, (row) => row.store); // [rows[0]]
+```
+
+- **Exact Daily Close canonicalization, zero aliases:** non-strings (including
+  boxed `new String(...)`) return `""` with zero coercion; strings undergo NFKD
+  normalization, Unicode combining-mark removal (`\p{M}`), lowercasing,
+  non-alphanumeric-to-space normalization, trimming, removal of one leading
+  `"the mule "` prefix, and whitespace collapse; `""`, `"themule"`, and `"mule"`
+  return `""`. No alias map and no alias option exist in the kit — legacy
+  display-name bridges (`stcath` ↔ `stcatharines`, `"the mule to go "`, bare
+  `"mule "`) stay app-local and deduplicate per-location keys before matching.
+- **Whole-string exact equality only:** `locationsMatch` never uses substring or
+  prefix containment, and empty canonical forms match nothing (not even each
+  other).
+- **Fail-closed grant-set matching:**
+  - Blank, brand-only, non-Latin-only, and non-string targets return `null` /
+    `false` / excluded **even when `grants === "all"`**.
+  - `"all"` inside a grant array (`["all"]`) is a normal string entry, never
+    fleet-wide access.
+  - Blank, brand-only, malformed, non-own-`key`, or array entries inside
+    `grants` are ignored; malformed runtime `grants` (neither `"all"` nor an
+    array) fail closed.
+  - Any canonical key matched by two or more entries in `grants` (including
+    identical duplicates like `["hamilton", "hamilton"]` or 3+ copies) fails
+    closed as ambiguous across `findLocationGrant`, `hasLocationAccess`, and
+    `filterGrantedLocations`, while unambiguous sibling grants still resolve.
+  - `filterGrantedLocations` builds an O(1) ambiguity-poisoned `Map` index once
+    per call (no O(N×G) scan, immune to `Object.prototype` collisions like
+    `constructor`/`toString`), preserves input order, and supports an optional
+    `getKey` callback (throwing callbacks and hostile JS `Proxy`/getters are out
+    of scope and propagate naturally).
+
 ## Audit events
 
 Day-one standard 34: every write to a pay, hours, tip, cash or deposit figure
@@ -901,7 +979,7 @@ npm ci
 npm run verify    # typecheck + tests + mutation testing
 ```
 
-`npm run mutation` breaks the implementation on purpose — 336 deliberate defects,
+`npm run mutation` breaks the implementation on purpose — 368 deliberate defects,
 each one drawn from a real review finding or a rule the code guards — and **requires the suite to catch
 every one**. This is the gate that matters. `v0.1.0` shipped 25 green tests that
 12 of 18 breakages walked straight through, including "always log status 500" and

@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.13.0 — 2026-12-31
+
+A minor release adding the pure, zero-alias, browser-safe location-key
+canonicalization and exact grant-set helper module (`src/location.ts`; fleet
+job #81, ticket #1720), exported from both `@mule/fleet-kit/location` and the
+package root `@mule/fleet-kit`. Zero new runtime dependencies; no existing
+exports changed.
+
+- **Pure location-key canonicalization & exact matching:** exported
+  `canonicalLocationKey`, `locationsMatch`, `findLocationGrant`,
+  `hasLocationAccess`, `filterGrantedLocations`, `LocationGrant`, and
+  `LocationGrants`.
+  - Follows Daily Close's exact canonicalization rules (`typeof value !== "string"`
+    returns `""` with zero coercion, including boxed `new String(...)`; NFKD +
+    combining-mark strip `\p{M}` + lowercase + non-alphanumeric collapse +
+    trim + strip one leading `"the mule "` + whitespace collapse + reject `""`,
+    `"themule"`, `"mule"`).
+  - **Zero aliases and no alias option:** `"stcath"` stays `"stcath"`,
+    `"The Mule To Go — Westdale"` becomes `"togowestdale"`, and non-Latin-only
+    strings canonicalize to `""` and fail closed.
+  - **Whole-string exact equality only:** `locationsMatch` rejects containment
+    and prefix pairs (`"hamilton"`/`"milton"`, `"oakville"`/`"oakville east"`,
+    `"westdale"`/`"hamilton"`) and never matches empty canonical forms.
+  - **Fail-closed grant sets (zero role/auth/catalogue/Express awareness):**
+    denies blank/brand-only/non-string requested keys even under top-level
+    `"all"`, treats `["all"]` as a literal entry rather than wildcard access,
+    ignores blank/brand-only/malformed/inherited-key grant entries, fails closed
+    on malformed runtime `grants`/`items`/`getKey`, and poisons ambiguous
+    multi-matches (2 or 3+ colliding entries in `grants`, including identical
+    duplicates) across `findLocationGrant`, `hasLocationAccess`, and
+    `filterGrantedLocations`.
+  - **`filterGrantedLocations`:** builds an O(1) ambiguity-poisoned `Map` index
+    once per call (preventing `Object.prototype` collisions on `constructor`,
+    `toString`, etc.), preserves input order, and supports optional `getKey`.
+- **Browser-safe subpath & tree-shaking:** added `exports["./location"]` and
+  `"sideEffects": false` to `package.json` (audited all `src/*.ts` for zero
+  import-time side effects), with zero imports in compiled `dist/location.js`
+  and `dist/location.d.ts`.
+- **Verification & CI:** added unit tests (`test/location.test.js`), standalone
+  package/VM/TypeScript declaration tests (`test/location-package.test.js` and
+  `test/fixtures/standalone-location.mjs`), 32 new location & package mutation
+  cases in `scripts/mutation.mjs` (368 in all), and raised the `verify` CI job
+  timeout from 130 to 150 minutes.
+
 ## 0.12.0 — 2026-12-25
 
 A minor release building SEC-04 request telemetry directly into `@mule/fleet-kit`

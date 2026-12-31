@@ -32,6 +32,7 @@ describe("canonicalLocationKey", () => {
     assert.equal(canonicalLocationKey("Hamiltón"), "hamilton");
     assert.equal(canonicalLocationKey("Hamilto\u0301n"), "hamilton");
     assert.equal(canonicalLocationKey("The Múle — Hamiltón"), "hamilton");
+    assert.equal(canonicalLocationKey("Thé Múle — Hamiltón"), "hamilton");
     assert.equal(canonicalLocationKey("ＨＡＭＩＬＴＯＮ"), "hamilton");
     assert.equal(canonicalLocationKey("St. Catharines"), "stcatharines");
     assert.equal(canonicalLocationKey("stcath"), "stcath");
@@ -60,6 +61,8 @@ describe("canonicalLocationKey", () => {
     assert.equal(canonicalLocationKey("Mule Hamilton"), "mulehamilton");
     assert.equal(canonicalLocationKey("Mule To Go — Westdale"), "muletogowestdale");
     assert.equal(canonicalLocationKey("The Mule — The Mule — Hamilton"), "themulehamilton");
+    assert.equal(canonicalLocationKey("The Mules"), "themules");
+    assert.equal(canonicalLocationKey("The Mulehouse"), "themulehouse");
   });
 
   it("rejects blank, brand-only, and non-Latin-only strings", () => {
@@ -275,10 +278,14 @@ describe("findLocationGrant", () => {
       123,
       true,
       {},
+      { 0: "hamilton", length: 1 },
       new Set(["hamilton"]),
     ]) {
       assert.equal(findLocationGrant(badGrants, "hamilton"), null);
     }
+    assert.equal(findLocationGrant("h", "h"), null);
+    assert.equal(hasLocationAccess({ 0: "hamilton", length: 1 }, "hamilton"), false);
+    assert.equal(hasLocationAccess("h", "h"), false);
   });
 
   it("handles prototype property names safely without collisions", () => {
@@ -330,9 +337,10 @@ describe("hasLocationAccess", () => {
 
 describe("filterGrantedLocations", () => {
   it("filters string and object LocationGrant items preserving order and returning a new array", () => {
-    const items = ["milton", "The Mule — Hamilton", "oakville", "HAMILTON", "westdale"];
-    const filtered = filterGrantedLocations(["hamilton", "westdale"], items);
-    assert.deepEqual(filtered, ["The Mule — Hamilton", "HAMILTON", "westdale"]);
+    const items = ["milton", "The Mule — Hamilton", "westdale", "oakville", "HAMILTON", "westdale"];
+    // Grants intentionally ordered differently from items to prove input-order preservation.
+    const filtered = filterGrantedLocations(["westdale", "hamilton"], items);
+    assert.deepEqual(filtered, ["The Mule — Hamilton", "westdale", "HAMILTON", "westdale"]);
     assert.notEqual(filtered, items);
 
     const a = { key: "hamilton", label: "First" };
@@ -452,13 +460,27 @@ describe("filterGrantedLocations", () => {
   });
 
   it("fails closed on malformed runtime grants, items, or non-function getKey", () => {
-    for (const badGrants of [null, undefined, "", "ALL", "hamilton", new String("all"), 123, {}, new Set(["hamilton"])]) {
+    for (const badGrants of [
+      null,
+      undefined,
+      "",
+      "ALL",
+      "hamilton",
+      new String("all"),
+      123,
+      {},
+      { 0: "hamilton", length: 1 },
+      new Set(["hamilton"]),
+    ]) {
       assert.deepEqual(filterGrantedLocations(badGrants, ["hamilton"]), []);
     }
-    for (const badItems of [null, undefined, "hamilton", 123, {}]) {
+    assert.deepEqual(filterGrantedLocations("h", ["h"]), []);
+    for (const badItems of [null, undefined, "hamilton", 123, {}, { 0: "hamilton", length: 1 }]) {
       assert.deepEqual(filterGrantedLocations("all", badItems), []);
       assert.deepEqual(filterGrantedLocations(["hamilton"], badItems), []);
     }
+    assert.deepEqual(filterGrantedLocations("all", "h"), []);
+    assert.deepEqual(filterGrantedLocations(["h"], "h"), []);
     for (const badGetKey of [null, 123, "key", {}]) {
       assert.deepEqual(filterGrantedLocations("all", ["hamilton"], badGetKey), []);
       assert.deepEqual(filterGrantedLocations(["hamilton"], ["hamilton"], badGetKey), []);

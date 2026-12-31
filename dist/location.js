@@ -119,25 +119,16 @@ export function filterGrantedLocations(grants, items, getKey) {
         return [];
     if (getKey !== undefined && typeof getKey !== "function")
         return [];
-    if (grants === "all") {
-        const kept = [];
-        for (let i = 0; i < items.length; i += 1) {
-            const item = items[i];
-            const key = getKey !== undefined ? canonicalLocationKey(getKey(item)) : extractGrantKey(item);
-            if (key)
-                kept.push(item);
-        }
-        return kept;
-    }
-    if (!Array.isArray(grants))
+    if (grants !== "all" && !Array.isArray(grants))
         return [];
-    const index = buildGrantIndex(grants);
+    const index = grants === "all" ? null : buildGrantIndex(grants);
     const kept = [];
     for (let i = 0; i < items.length; i += 1) {
         const item = items[i];
         const key = getKey !== undefined ? canonicalLocationKey(getKey(item)) : extractGrantKey(item);
-        if (index.get(key) === true)
+        if (index === null ? key !== "" : index.get(key) === true) {
             kept.push(item);
+        }
     }
     return kept;
 }

@@ -2110,6 +2110,18 @@ const MUTATIONS = [
     to: "",
   },
   {
+    name: "location: canonicalLocationKey strips only the first combining mark (missing /g flag)",
+    file: "location.ts",
+    from: "const COMBINING_MARKS = /\\p{M}/gu;",
+    to: "const COMBINING_MARKS = /\\p{M}/u;",
+  },
+  {
+    name: "location: canonicalLocationKey drops trailing space from BRAND_PREFIX (word boundary broken)",
+    file: "location.ts",
+    from: 'const BRAND_PREFIX = "the mule ";',
+    to: 'const BRAND_PREFIX = "the mule";',
+  },
+  {
     name: "location: canonicalLocationKey skips lowercase folding",
     file: "location.ts",
     from: "    .toLowerCase()\n",
@@ -2200,6 +2212,12 @@ const MUTATIONS = [
     to: '  if (!Array.isArray(grants)) return null;\n  if (grants.includes("all" as T)) return "all" as T;',
   },
   {
+    name: "location: findLocationGrant accepts array-like or single-char string grants instead of requiring Array",
+    file: "location.ts",
+    from: "  if (!Array.isArray(grants)) return null;\n\n  let matched",
+    to: "  if (!grants) return null;\n\n  let matched",
+  },
+  {
     name: "location: findLocationGrant returns first match instead of failing closed on ambiguous/duplicate grants",
     file: "location.ts",
     from: "    if (hasMatch) return null;",
@@ -2238,14 +2256,32 @@ const MUTATIONS = [
   {
     name: "location: filterGrantedLocations keeps blank/brand-only items under 'all'",
     file: "location.ts",
-    from: "      if (key) kept.push(item);",
-    to: "      kept.push(item);",
+    from: '    if (index === null ? key !== "" : index.get(key) === true) {',
+    to: "    if (index === null ? true : index.get(key) === true) {",
   },
   {
     name: "location: filterGrantedLocations scans grants per item (O(N*G)) instead of indexing once",
     file: "location.ts",
-    from: "  const index = buildGrantIndex(grants);\n  const kept: T[] = [];\n  for (let i = 0; i < items.length; i += 1) {\n    const item = items[i];\n    const key = getKey !== undefined ? canonicalLocationKey(getKey(item)) : extractGrantKey(item);\n    if (index.get(key) === true) kept.push(item);\n  }",
-    to: "  const kept: T[] = [];\n  for (let i = 0; i < items.length; i += 1) {\n    const item = items[i];\n    const raw = getKey !== undefined ? getKey(item) : extractGrantKey(item);\n    if (hasLocationAccess(grants, raw)) kept.push(item);\n  }",
+    from: '  const index = grants === "all" ? null : buildGrantIndex(grants);\n  const kept: T[] = [];\n  for (let i = 0; i < items.length; i += 1) {\n    const item = items[i];\n    const key = getKey !== undefined ? canonicalLocationKey(getKey(item)) : extractGrantKey(item);\n    if (index === null ? key !== "" : index.get(key) === true) {\n      kept.push(item);\n    }\n  }',
+    to: '  const kept: T[] = [];\n  for (let i = 0; i < items.length; i += 1) {\n    const item = items[i];\n    const raw = getKey !== undefined ? getKey(item) : extractGrantKey(item);\n    if (hasLocationAccess(grants, raw)) {\n      kept.push(item);\n    }\n  }',
+  },
+  {
+    name: "location: filterGrantedLocations accepts array-like or single-char string grants instead of requiring Array",
+    file: "location.ts",
+    from: '  if (grants !== "all" && !Array.isArray(grants)) return [];',
+    to: '  if (grants !== "all" && !grants) return [];',
+  },
+  {
+    name: "location: filterGrantedLocations accepts array-like or single-char string items instead of requiring Array",
+    file: "location.ts",
+    from: "  if (!Array.isArray(items)) return [];",
+    to: "  if (!items) return [];",
+  },
+  {
+    name: "location: filterGrantedLocations reverses input order instead of preserving it",
+    file: "location.ts",
+    from: "      kept.push(item);",
+    to: "      kept.unshift(item);",
   },
   {
     name: "location: filterGrantedLocations accepts non-function getKey instead of failing closed",

@@ -40,8 +40,8 @@ exports changed.
   and `dist/location.d.ts`.
 - **Verification & CI:** added unit tests (`test/location.test.js`), standalone
   package/VM/TypeScript declaration tests (`test/location-package.test.js` and
-  `test/fixtures/standalone-location.mjs`), 32 new location & package mutation
-  cases in `scripts/mutation.mjs` (368 in all), and raised the `verify` CI job
+  `test/fixtures/standalone-location.mjs`), 38 new location & package mutation
+  cases in `scripts/mutation.mjs` (374 in all), and raised the `verify` CI job
   timeout from 130 to 150 minutes.
 
 ## 0.12.0 — 2026-12-25
